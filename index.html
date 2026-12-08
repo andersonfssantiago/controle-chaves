@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Controle de Chaves</title>
+<meta name="claude:search" content="Aplicativo de bolso de claviculário para registrar a entrega e a devolução das chaves dos armários dos vestiários feminino e masculino, numeradas de 1 a 60. Mostra um quadro de chaves com as disponíveis e as em uso, um formulário rápido de entrega, a marcação de devolvido OK e um relatório das chaves não devolvidas com a última pessoa que pegou cada uma. Pode ser instalado no celular como app.">
+<meta name="theme-color" content="#102A43">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Chaves">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Sora:wght@500;600;700&display=swap">
+<style>
+/* VOICE: o mesmo app de bolso do Minhas Hora$$ e da Minha RTA, calmo e objetivo.
+   IDEA: o claviculário, um quadro de etiquetas numeradas penduradas em ganchos.
+   PICTURE: os dois quadros de 60 chaves (F e M); a chave que saiu deixa o gancho vazio com o nome de quem levou.
+   COLOUR and TYPE: azul-marinho, verde-petróleo e branco; vinho para F, azul para M, vermelho para atraso; Sora e Inter.
+   LAYOUT: uma coluna para celular, cartões, navegação fixa embaixo com 3 abas. */
+:root{
+  --bg:#EEF2F6; --surface:#FFFFFF; --surface-2:#F6F8FB; --line:#DCE3EB;
+  --ink:#102A43; --muted:#5B6B7F; --brand:#102A43; --brand-ink:#FFFFFF;
+  --accent:#0E7C86; --accent-soft:#DDF1F2;
+  --f:#A3245A; --f-soft:#F8E4EC; --m:#1D5AA6; --m-soft:#E2ECF8;
+  --ok:#1F8A4C; --ok-soft:#E1F3E8; --danger:#C0352B; --danger-soft:#FBE4E1;
+  --shadow:0 1px 2px rgba(16,42,67,.06),0 4px 14px rgba(16,42,67,.06);
+  --f-display:"Sora","Segoe UI",system-ui,sans-serif;
+  --f-body:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --r:14px; --nav-h:64px; color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0B1622; --surface:#122233; --surface-2:#0F1D2B; --line:#22364B;
+  --ink:#E4ECF4; --muted:#93A6BA; --brand:#0A1A2A; --brand-ink:#E4ECF4;
+  --accent:#3CC1C9; --accent-soft:#123A42; --f:#E0709D; --f-soft:#3A1A29; --m:#6FA6EA; --m-soft:#15294A;
+  --ok:#4CC27E; --ok-soft:#123323; --danger:#F07167; --danger-soft:#3E1C1A;
+  --shadow:0 1px 2px rgba(0,0,0,.3); color-scheme:dark;
+}}
+:root[data-theme="dark"]{
+  --bg:#0B1622; --surface:#122233; --surface-2:#0F1D2B; --line:#22364B;
+  --ink:#E4ECF4; --muted:#93A6BA; --brand:#0A1A2A; --brand-ink:#E4ECF4;
+  --accent:#3CC1C9; --accent-soft:#123A42; --f:#E0709D; --f-soft:#3A1A29; --m:#6FA6EA; --m-soft:#15294A;
+  --ok:#4CC27E; --ok-soft:#123323; --danger:#F07167; --danger-soft:#3E1C1A;
+  --shadow:0 1px 2px rgba(0,0,0,.3); color-scheme:dark;
+}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--f-body);font-size:15px;line-height:1.45;-webkit-font-smoothing:antialiased;overflow-x:clip}
+body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:10;background:var(--brand)}
+.wrap{max-width:760px;margin:0 auto;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+h1,h2{font-family:var(--f-display);text-wrap:balance;margin:0}
+h2{font-size:17px;font-weight:600}
+.top{background:var(--brand);color:var(--brand-ink);margin-top:calc(-1 * env(safe-area-inset-top,0px));padding-top:env(safe-area-inset-top,0px)}
+.top .wrap{padding-block:14px 16px;display:flex;align-items:center;gap:12px}
+.logo{width:36px;height:36px;border-radius:10px;background:var(--accent);display:grid;place-items:center;flex:none}
+.logo svg{width:20px;height:20px}
+.top h1{font-size:19px;font-weight:700;letter-spacing:-.01em}
+.top p{margin:0;font-size:12.5px;opacity:.75}
+.sync{margin-left:auto;font-size:11.5px;display:flex;align-items:center;gap:6px;opacity:.85;white-space:nowrap}
+.sync i{width:8px;height:8px;border-radius:50%;background:#9FB3C8;display:inline-block}
+.sync.ok i{background:#4CC27E}.sync.err i{background:#F07167}
+main{padding-block:16px calc(var(--nav-h) + 28px + env(safe-area-inset-bottom,0px))}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;margin-bottom:14px}
+.card-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;flex-wrap:wrap}
+.small{font-size:13px}.muted{color:var(--muted)}
+label{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin-bottom:5px}
+input,select{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:16px}
+.qf{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px}
+.qf .full{grid-column:1/-1}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;min-height:46px;background:var(--surface-2)}
+.seg button{border:0;background:none;padding:0 16px;min-width:54px;font-weight:700;font-size:16px}
+.seg button[aria-pressed=true][data-s=F]{background:var(--f);color:#fff}.seg button[aria-pressed=true][data-s=M]{background:var(--m);color:#fff}
+.btn{min-height:46px;padding:0 18px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:600;white-space:nowrap}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:#fff;width:100%}
+.btn.okb{background:var(--ok);border-color:var(--ok);color:#fff}
+.btn.mini{min-height:38px;padding:0 12px;font-size:13.5px}
+.msg{min-height:20px;margin:10px 2px 0;font-weight:600;font-size:14px}
+.msg.err{color:var(--danger)}.msg.good{color:var(--ok)}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px 12px;box-shadow:var(--shadow)}
+.kpi b{display:block;font-family:var(--f-display);font-size:24px;font-variant-numeric:tabular-nums}
+.kpi span{font-size:12px;color:var(--muted)}
+.kpi.late b{color:var(--danger)}
+.bh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.bF h2{color:var(--f)}.bM h2{color:var(--m)}
+.grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+@media(min-width:560px){.grid{grid-template-columns:repeat(10,minmax(0,1fr))}}
+.tag{position:relative;aspect-ratio:3/4;border-radius:8px 8px 12px 12px;border:2px solid transparent;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;padding:2px 2px 4px;font-weight:700;font-size:15px;color:#fff;background:var(--k);overflow:hidden;font-variant-numeric:tabular-nums}
+.tag::before{content:"";position:absolute;top:5px;left:50%;width:9px;height:9px;margin-left:-4.5px;border-radius:50%;background:var(--surface);box-shadow:inset 0 1px 2px #0005}
+.bF .tag{--k:var(--f)}.bM .tag{--k:var(--m)}
+.tag.out{background:var(--surface-2);border:2px dashed var(--k);color:var(--k)}
+.tag.late{border:2px solid var(--danger);color:var(--danger);background:var(--danger-soft)}
+.tag .who{font-size:10px;font-weight:500;line-height:1.1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted)}
+.legend i{display:inline-block;width:12px;height:16px;border-radius:3px;vertical-align:-3px;margin-right:6px}
+.item{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.item:last-child{border-bottom:0}
+.num{font-family:var(--f-display);font-weight:700;font-size:18px;width:44px;height:44px;border-radius:10px;display:grid;place-items:center;flex:none;font-variant-numeric:tabular-nums}
+.num.F{background:var(--f-soft);color:var(--f)}.num.M{background:var(--m-soft);color:var(--m)}
+.item .tx{flex:1}
+.item .tx b{display:block;font-weight:600}
+.pill{display:inline-block;padding:1px 9px;border-radius:99px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.late{background:var(--danger-soft);color:var(--danger)}.pill.ok{background:var(--ok-soft);color:var(--ok)}.pill.today{background:var(--accent-soft);color:var(--accent)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+.row{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px}
+.btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:8px}
+.empty{color:var(--muted);text-align:center;padding:18px 8px}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--surface);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav.tabs .in{max-width:760px;margin:0 auto;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));height:var(--nav-h)}
+nav.tabs a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--muted);text-decoration:none;font-size:11.5px;font-weight:600}
+nav.tabs a svg{width:22px;height:22px}
+nav.tabs a[aria-current="page"]{color:var(--accent)}
+nav.tabs a .badge{background:var(--danger);color:#fff;border-radius:99px;font-size:10px;padding:0 6px;margin-left:2px}
+.sheet-bg{position:fixed;inset:0;background:rgba(8,20,32,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
+.sheet{background:var(--surface);width:100%;max-width:600px;border-radius:18px 18px 0 0;padding:18px max(16px,env(safe-area-inset-right,0px)) calc(18px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;flex-direction:column;gap:12px;max-height:90vh;overflow:auto}
+.sheet h2{font-size:20px}
+.chk{display:flex;align-items:center;gap:10px;font-size:15px;color:var(--ink);font-weight:500;margin:0}
+.chk input{width:22px;min-height:22px}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(var(--nav-h) + 14px + env(safe-area-inset-bottom,0px));background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:13.5px;z-index:50;max-width:calc(100% - 32px)}
+.sentline{font-size:13px;margin:-4px 0 12px;color:var(--muted)}.sentline b{color:var(--ok)}
+textarea{font-family:var(--f-body);width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface-2);font-size:14px}
+.acts2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px}
+a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
+</style>
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <div class="logo"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M12 12v9M12 17h3M12 20h2"/></svg></div>
+  <div><h1>Controle de Chaves</h1><p>Vestiários do centro cirúrgico</p></div>
+  <div class="sync" id="sync"><i></i><span>Abrindo…</span></div>
+</div></header>
+
+<main class="wrap">
+  <div class="warn" id="warn" hidden></div>
+
+  <section id="v-quadro">
+    <form class="card" id="quick" autocomplete="off">
+      <div class="card-h"><h2>Entregar chave</h2></div>
+      <div class="qf">
+        <div><label>Vestiário</label>
+          <div class="seg" role="group" aria-label="Vestiário">
+            <button type="button" data-s="F" aria-pressed="true">F</button>
+            <button type="button" data-s="M" aria-pressed="false">M</button>
+          </div></div>
+        <div><label for="qn">Nº da chave (1 a 60)</label><input id="qn" type="number" inputmode="numeric" min="1" max="60" required></div>
+        <div class="full"><label for="qp">Nome de quem leva</label><input id="qp" required maxlength="80" placeholder="Nome completo" autocapitalize="words"></div>
+        <div class="full"><label for="qd">Data</label><input id="qd" type="date" required></div>
+        <div class="full"><button class="btn pri" type="submit">Entregar chave</button></div>
+      </div>
+      <p id="qmsg" class="msg" role="status"></p>
+    </form>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="card bF"><div class="bh"><h2>Feminino</h2><span class="small muted" id="cF"></span></div><div class="grid" id="gF"></div></div>
+    <div class="card bM"><div class="bh"><h2>Masculino</h2><span class="small muted" id="cM"></span></div><div class="grid" id="gM"></div></div>
+    <div class="legend">
+      <span><i style="background:var(--f)"></i><i style="background:var(--m)"></i>No claviculário</span>
+      <span><i style="border:2px dashed var(--muted)"></i>Em uso hoje</span>
+      <span><i style="border:2px solid var(--danger);background:var(--danger-soft)"></i>Não devolvida de dia anterior</span>
+      <span>Toque numa chave para entregar ou dar baixa.</span>
+    </div>
+  </section>
+
+  <section id="v-pendencias" hidden>
+    <div class="card">
+      <div class="card-h"><h2>Chaves que estão faltando</h2><span class="small muted" id="repWhen"></span></div>
+      <p class="small muted" style="margin:0 0 12px">Quem foi a última pessoa que pegou cada chave que ainda não voltou. O relatório em PDF sai com a situação deste momento.</p>
+      <div class="sentline" id="sentLine"></div>
+      <div class="btns">
+        <button class="btn pri" id="sendNow" type="button">Enviar relatório agora</button>
+        <button class="btn" id="dlRep" type="button">Baixar planilha (Excel)</button>
+      </div>
+    </div>
+    <div class="card"><div class="card-h"><h2 style="color:var(--f)">Feminino</h2><span class="pill late" id="pFc"></span></div><div id="pF"></div></div>
+    <div class="card"><div class="card-h"><h2 style="color:var(--m)">Masculino</h2><span class="pill late" id="pMc"></span></div><div id="pM"></div></div>
+    <div class="card">
+      <div class="card-h"><h2>Envio diário do relatório</h2></div>
+      <p class="small muted" style="margin:0 0 12px">No horário marcado, o app abre o relatório do dia pronto para enviar no WhatsApp. Se o app estiver fechado, ele abre o relatório assim que você entrar.</p>
+      <div class="row">
+        <div><label for="setWa">WhatsApp de destino (com DDD)</label><input id="setWa" type="tel" inputmode="tel" placeholder="(27) 99999-9999"></div>
+        <div><label for="setHora">Horário do envio</label><input id="setHora" type="time" value="18:00"></div>
+      </div>
+      <p class="small muted" id="setStatus" style="margin:10px 0 0"></p>
+    </div>
+  </section>
+
+  <section id="v-historico" hidden>
+    <div class="card">
+      <div class="row">
+        <div><label for="hd">Dia</label><input id="hd" type="date"></div>
+        <div><label for="hf">Vestiário</label><select id="hf"><option value="">Todos</option><option value="F">Feminino</option><option value="M">Masculino</option></select></div>
+        <div><label for="hs">Buscar nome ou nº</label><input id="hs" placeholder="Ex.: Ana ou 12"></div>
+      </div>
+    </div>
+    <div class="card"><div class="card-h"><h2 id="hTitle">Entregas do dia</h2><span class="small muted" id="hCount"></span></div><div id="hist"></div></div>
+  </section>
+</main>
+
+<nav class="tabs" aria-label="Seções"><div class="in">
+  <a href="#quadro" data-v="quadro"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="8" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Quadro</a>
+  <a href="#pendencias" data-v="pendencias"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg><span>Relatório <span class="badge" id="navBadge" hidden></span></span></a>
+  <a href="#historico" data-v="historico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Histórico</a>
+</div></nav>
+
+<div id="sheetHost"></div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+{
+'use strict';
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const br = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '';
+const hm = t => { if (!t) return ''; const d = new Date(t); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const SX = {F: 'Feminino', M: 'Masculino'};
+const LS = 'controle-chaves-v1';
+
+/* ============ dados ============
+   Dentro do Claude: banco compartilhado (coleção "loans"), todos veem o mesmo.
+   App instalado: os registros ficam guardados neste aparelho. */
+let mode = 'local', db = null, dl = null, unsubDay = null;
+let local = {loans: {}};
+try { const raw = localStorage.getItem(LS); if (raw) local = JSON.parse(raw) || local; if (!local.loans) local.loans = {}; } catch (e) {}
+let open = [], dayRows = [], sexo = 'F';
+
+function saveLocal() {
+  // guarda 1 ano de registros devolvidos; os em aberto ficam sempre
+  const lim = Date.now() - 365 * 864e5;
+  for (const [id, r] of Object.entries(local.loans)) if (r.devolvido && (r.devolvidoEm || 0) < lim) delete local.loans[id];
+  try { localStorage.setItem(LS, JSON.stringify(local)); } catch (e) { toast('Não foi possível guardar neste aparelho'); }
+}
+function fromLocal() {
+  const all = Object.entries(local.loans).map(([id, r]) => ({id, ...r}));
+  setOpen(all.filter(r => !r.devolvido));
+  dayRows = all.filter(r => r.data === ($('#hd').value || today())); renderHist();
+}
+function setOpen(list) { open = list.filter(r => !r.devolvido).sort((a, b) => a.sexo.localeCompare(b.sexo) || a.num - b.num); renderAll(); }
+
+async function addLoan(s, n, nome, data) {
+  const r = {sexo: s, num: n, nome: nome.trim(), data, entregueEm: Date.now(), devolvido: false, devolvidoEm: null, viaUrna: false};
+  const id = Date.now().toString(36) + '-' + s + pad(n);
+  if (mode === 'db') await db.collection('loans').doc(id).set(r);
+  else { local.loans[id] = r; saveLocal(); fromLocal(); }
+}
+async function patch(id, ch) {
+  if (mode === 'db') await db.collection('loans').doc(id).update(ch);
+  else { Object.assign(local.loans[id], ch); saveLocal(); fromLocal(); }
+}
+async function remove(id) {
+  if (mode === 'db') await db.collection('loans').doc(id).delete();
+  else { delete local.loans[id]; saveLocal(); fromLocal(); }
+}
+const openOf = (s, n) => open.find(r => r.sexo === s && r.num === n);
+const isLate = r => r.data < today();
+const days = r => Math.round((new Date(today() + 'T12:00') - new Date(r.data + 'T12:00')) / 864e5);
+
+/* ============ interface geral ============ */
+let tt = null;
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(tt); tt = setTimeout(() => el.hidden = true, 2600); }
+function setSync(kind) {
+  const el = $('#sync'); el.className = 'sync ' + (kind === 'ok' ? 'ok' : kind === 'err' ? 'err' : '');
+  el.querySelector('span').textContent = {ok: 'Compartilhado', local: 'Neste aparelho', wait: 'Conectando…', err: 'Sem conexão'}[kind] || '';
+}
+function warn(t) { const w = $('#warn'); w.textContent = t; w.hidden = !t; }
+const views = ['quadro', 'pendencias', 'historico'];
+function route() {
+  const v = views.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'quadro';
+  for (const x of views) $('#v-' + x).hidden = x !== v;
+  document.querySelectorAll('nav.tabs a').forEach(a => a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+  scrollTo(0, 0);
+}
+addEventListener('hashchange', route);
+$('#qd').value = today(); $('#hd').value = today();
+
+/* ============ entrega rápida ============ */
+document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
+  sexo = b.dataset.s; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b));
+}));
+function say(t, ok) { const m = $('#qmsg'); m.textContent = t; m.className = 'msg ' + (ok ? 'good' : 'err'); }
+$('#quick').addEventListener('submit', async e => {
+  e.preventDefault();
+  const n = +$('#qn').value, nome = $('#qp').value.trim(), data = $('#qd').value || today();
+  if (!(n >= 1 && n <= 60 && Number.isInteger(n))) return say('O número da chave vai de 1 a 60.');
+  if (!nome) return say('Escreva o nome de quem está levando.');
+  const ex = openOf(sexo, n);
+  if (ex) return say(`A chave ${sexo} ${pad(n)} está com ${ex.nome} desde ${br(ex.data)}. Dê baixa nela antes de entregar de novo.`);
+  try { await addLoan(sexo, n, nome, data); say(`Chave ${SX[sexo]} ${pad(n)} entregue para ${nome}.`, true); $('#qn').value = ''; $('#qp').value = ''; $('#qn').focus(); }
+  catch (err) { say('Não foi possível salvar. Verifique a internet e tente de novo.'); }
+});
+
+/* ============ quadro ============ */
+function renderBoards() {
+  for (const s of ['F', 'M']) {
+    let h = '', used = 0, late = 0;
+    for (let n = 1; n <= 60; n++) {
+      const r = openOf(s, n);
+      if (r) { used++; if (isLate(r)) late++; }
+      const cls = r ? (isLate(r) ? 'tag out late' : 'tag out') : 'tag';
+      const t = r ? `Chave ${s} ${pad(n)}: com ${r.nome} desde ${br(r.data)}` : `Chave ${s} ${pad(n)}: disponível`;
+      h += `<button type="button" class="${cls}" data-s="${s}" data-n="${n}" aria-label="${esc(t)}">${pad(n)}${r ? `<span class="who">${esc(r.nome.split(' ')[0])}</span>` : ''}</button>`;
+    }
+    $('#g' + s).innerHTML = h;
+    $('#c' + s).textContent = `${60 - used} no quadro · ${used} em uso${late ? ` · ${late} atrasada${late > 1 ? 's' : ''}` : ''}`;
+  }
+  const tot = open.length, lt = open.filter(isLate).length;
+  $('#kpis').innerHTML = `<div class="kpi"><b>${120 - tot}</b><span>no claviculário</span></div><div class="kpi"><b>${tot}</b><span>em uso</span></div><div class="kpi${lt ? ' late' : ''}"><b>${lt}</b><span>de dias anteriores</span></div>`;
+  const bd = $('#navBadge'); bd.textContent = tot; bd.hidden = !tot;
+}
+document.querySelector('#v-quadro').addEventListener('click', e => { const b = e.target.closest('.tag'); if (b) openKey(b.dataset.s, +b.dataset.n); });
+
+/* ============ folha da chave ============ */
+function closeSheet() { $('#sheetHost').innerHTML = ''; }
+function openKey(s, n) {
+  const r = openOf(s, n), host = $('#sheetHost');
+  const head = `<div class="card-h" style="margin:0"><h2 style="color:var(--${s.toLowerCase()})">Chave ${SX[s]} ${pad(n)}</h2><button class="btn mini" data-x>Fechar</button></div>`;
+  host.innerHTML = `<div class="sheet-bg" data-x><div class="sheet" role="dialog" aria-modal="true">${head}${r ? `
+      <div>Com <b>${esc(r.nome)}</b><br><span class="small muted">Retirada em ${br(r.data)}</span> ${isLate(r) ? '<span class="pill late">não devolvida no dia</span>' : ''}</div>
+      <label class="chk"><input type="checkbox" id="durna"> Devolvida pela urna</label>
+      <button class="btn okb" type="button" id="dok">Devolvido OK</button>` : `
+      <div><label for="dn">Nome de quem leva</label><input id="dn" maxlength="80" autocapitalize="words"></div>
+      <div><label for="dd">Data</label><input id="dd" type="date" value="${today()}"></div>
+      <button class="btn pri" type="button" id="dgo">Entregar</button>`}</div></div>`;
+  host.querySelector('.sheet-bg').addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  if (r) $('#dok').onclick = async () => {
+    try { await patch(r.id, {devolvido: true, devolvidoEm: Date.now(), viaUrna: $('#durna').checked}); closeSheet(); toast(`Chave ${s} ${pad(n)} devolvida. OK.`); }
+    catch (e) { toast('Não foi possível salvar a devolução.'); }
+  };
+  else $('#dgo').onclick = async () => {
+    const nome = $('#dn').value.trim(); if (!nome) { $('#dn').focus(); return; }
+    try { await addLoan(s, n, nome, $('#dd').value || today()); closeSheet(); toast(`Chave ${s} ${pad(n)} entregue para ${nome}.`); }
+    catch (e) { toast('Não foi possível salvar.'); }
+  };
+  (host.querySelector('#dn') || host.querySelector('#dok')).focus();
+}
+
+/* ============ pendências ============ */
+function renderPend() {
+  const d = new Date(); $('#repWhen').textContent = `${br(today())} às ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  for (const s of ['F', 'M']) {
+    const l = open.filter(r => r.sexo === s);
+    $('#p' + s + 'c').textContent = l.length + ' faltando'; $('#p' + s + 'c').className = 'pill ' + (l.length ? 'late' : 'ok');
+    $('#p' + s).innerHTML = l.length ? l.map(r => `<div class="item"><div class="num ${s}">${pad(r.num)}</div>
+      <div class="tx"><b>${esc(r.nome)}</b><span class="small muted">Retirada ${br(r.data)}</span> ${isLate(r) ? `<span class="pill late">${days(r)} dia${days(r) > 1 ? 's' : ''}</span>` : '<span class="pill today">hoje</span>'}</div>
+      <button class="btn okb mini" data-ok="${esc(r.id)}">Devolvido OK</button></div>`).join('')
+      : `<p class="empty">Todas as chaves ${s === 'F' ? 'femininas' : 'masculinas'} estão no claviculário.</p>`;
+  }
+}
+$('#v-pendencias').addEventListener('click', async e => {
+  const b = e.target.closest('[data-ok]'); if (!b) return;
+  b.disabled = true; try { await patch(b.dataset.ok, {devolvido: true, devolvidoEm: Date.now(), viaUrna: true}); toast('Devolvido OK'); } catch (err) { b.disabled = false; toast('Não foi possível salvar.'); }
+});
+function repText() {
+  const d = new Date();
+  let t = `CHAVES NÃO DEVOLVIDAS – ${br(today())} às ${pad(d.getHours())}:${pad(d.getMinutes())}\n`;
+  for (const s of ['F', 'M']) {
+    const l = open.filter(r => r.sexo === s);
+    t += `\n${SX[s].toUpperCase()} (${l.length})\n`;
+    t += l.length ? l.map(r => `Chave ${pad(r.num)} – ${r.nome} (retirada ${br(r.data)})`).join('\n') : 'Nenhuma pendência';
+    t += '\n';
+  }
+  return t;
+}
+/* ============ relatório em PDF e envio ============ */
+const ST = () => local.settings || (local.settings = {waNumber: '', hora: '18:00', sentDays: []});
+const sentToday = () => (ST().sentDays || []).includes(today());
+function markSent() {
+  const l = ST().sentDays || (ST().sentDays = []);
+  if (!l.includes(today())) l.push(today()); if (l.length > 60) l.splice(0, l.length - 60);
+  saveLocal(); renderSent();
+}
+function renderSent() {
+  const s = ST(), el = $('#sentLine');
+  el.innerHTML = sentToday() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Envio automático de hoje às ${esc(s.hora || '18:00')}${s.waNumber ? ' para ' + esc(s.waNumber) : ''}.`;
+  $('#setStatus').textContent = s.waNumber ? 'Ajustes guardados neste aparelho.' : 'Sem número: no envio, você escolhe o contato no WhatsApp.';
+  if (document.activeElement !== $('#setWa')) $('#setWa').value = s.waNumber || '';
+  if (document.activeElement !== $('#setHora')) $('#setHora').value = s.hora || '18:00';
+}
+$('#setWa').addEventListener('change', e => { ST().waNumber = e.target.value.trim(); saveLocal(); renderSent(); toast('Número guardado'); });
+$('#setHora').addEventListener('change', e => { ST().hora = e.target.value || '18:00'; saveLocal(); renderSent(); toast('Horário guardado'); });
+function movesToday() {
+  const t = today(), isT = ts => { if (!ts) return false; const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) === t; };
+  let rows = null;
+  if (mode !== 'db') rows = Object.values(local.loans);
+  else if (($('#hd').value || t) === t) rows = dayRows;
+  if (!rows) return null;
+  return {entregues: rows.filter(r => r.data === t).length, devolvidas: rows.filter(r => r.devolvido && isT(r.devolvidoEm)).length, urna: rows.filter(r => r.devolvido && r.viaUrna && isT(r.devolvidoEm)).length};
+}
+let jsPDFLoad = null;
+function loadJsPDF() {
+  if (window.jspdf) return Promise.resolve(window.jspdf.jsPDF);
+  if (!jsPDFLoad) jsPDFLoad = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.onload = () => window.jspdf ? res(window.jspdf.jsPDF) : rej(new Error('jspdf'));
+    s.onerror = () => { jsPDFLoad = null; rej(new Error('jspdf')); };
+    document.head.appendChild(s);
+  });
+  return jsPDFLoad;
+}
+function buildPDF(JsPDF) {
+  const doc = new JsPDF({unit: 'pt', format: 'a4'}), L = 40, R = 555, now = new Date();
+  const navy = [16, 42, 67], teal = [14, 124, 134], red = [192, 53, 43], grey = [91, 107, 127];
+  doc.setFillColor(...navy); doc.rect(0, 0, 595, 78, 'F');
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('Controle de Chaves - Resumo do dia', L, 38);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(`Vestiários do centro cirúrgico - ${br(today())} às ${pad(now.getHours())}:${pad(now.getMinutes())}`, L, 58);
+  let y = 110;
+  const mv = movesToday(), late = open.filter(isLate).length;
+  const kp = [['No claviculário', 120 - open.length, 0], ['Não devolvidas', open.length, 1], ['De dias anteriores', late, 1]];
+  if (mv) kp.push(['Entregues hoje', mv.entregues, 0], ['Devolvidas hoje', mv.devolvidas, 0]);
+  const bw = (R - L - (kp.length - 1) * 8) / kp.length;
+  kp.forEach(([t, v, warnc], i) => {
+    const x = L + i * (bw + 8);
+    doc.setDrawColor(220, 227, 235); doc.setFillColor(246, 248, 251); doc.roundedRect(x, y - 22, bw, 50, 6, 6, 'FD');
+    doc.setTextColor(...(warnc && v ? red : navy)); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(String(v), x + 10, y + 2);
+    doc.setTextColor(...grey); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(t, x + 10, y + 18);
+  });
+  y += 64;
+  for (const s of ['F', 'M']) {
+    const l = open.filter(r => r.sexo === s);
+    if (y > 740) { doc.addPage(); y = 50; }
+    doc.setTextColor(...(s === 'F' ? [163, 36, 90] : [29, 90, 166])); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
+    doc.text(`${SX[s]} - ${l.length} chave${l.length === 1 ? '' : 's'} faltando`, L, y); y += 12;
+    if (!l.length) { doc.setTextColor(...grey); doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text('Todas as chaves estão no claviculário.', L, y + 8); y += 34; continue; }
+    const cols = [L, L + 60, L + 330, L + 430], heads = ['Chave', 'Última pessoa que pegou', 'Retirada em', 'Dias em aberto'];
+    doc.setFillColor(...teal); doc.rect(L, y, R - L, 20, 'F'); doc.setTextColor(255); doc.setFontSize(9.5);
+    heads.forEach((t, i) => doc.text(t, cols[i] + 6, y + 13)); y += 20;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
+    l.forEach((r, i) => {
+      if (y > 790) { doc.addPage(); y = 50; }
+      if (i % 2) { doc.setFillColor(246, 248, 251); doc.rect(L, y, R - L, 20, 'F'); }
+      doc.setTextColor(...navy);
+      doc.text(pad(r.num), cols[0] + 6, y + 14);
+      doc.text(doc.splitTextToSize(r.nome, 260)[0], cols[1] + 6, y + 14);
+      doc.text(br(r.data), cols[2] + 6, y + 14);
+      const dd = days(r); doc.setTextColor(...(dd ? red : grey)); doc.text(dd ? `${dd} dia${dd > 1 ? 's' : ''}` : 'hoje', cols[3] + 6, y + 14);
+      y += 20;
+    });
+    y += 26;
+  }
+  if (mv && mv.urna) { doc.setTextColor(...grey); doc.setFontSize(9.5); doc.text(`${mv.urna} das devoluções de hoje foram pela urna.`, L, Math.min(y, 800)); }
+  doc.setTextColor(...grey); doc.setFontSize(8.5); doc.text('Gerado pelo app Controle de Chaves', L, 820);
+  return doc;
+}
+const pdfName = () => `relatorio-chaves-${today()}.pdf`;
+const waDigits = v => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
+async function pdfBlob() { const JsPDF = await loadJsPDF(); return buildPDF(JsPDF).output('blob'); }
+async function savePDF(blob) {
+  if (dl) { await dl.save({filename: pdfName(), data: blob}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = pdfName(); document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+}
+function sendSheet(auto) {
+  const s = ST(), host = $('#sheetHost');
+  let canFiles = false;
+  try { canFiles = !window.claude && !!navigator.canShare && navigator.canShare({files: [new File(['x'], 'a.pdf', {type: 'application/pdf'})]}); } catch (e) {}
+  const nF = open.filter(r => r.sexo === 'F').length, nM = open.length - nF;
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>${auto ? 'Hora de enviar o relatório do dia' : 'Enviar relatório'}</h2></div>
+    <div class="small muted">${open.length} chave${open.length === 1 ? '' : 's'} faltando agora (${nF} F, ${nM} M).${canFiles ? ' Toque em "Enviar PDF" e escolha o WhatsApp.' : ''}</div>
+    ${canFiles ? '<button type="button" class="btn pri" id="sPdf">Enviar PDF</button>' : '<button type="button" class="btn pri" id="sPdfDl">Baixar PDF</button>'}
+    <div><label for="sTxt">Texto (pode editar antes de enviar)</label><textarea id="sTxt" rows="8"></textarea></div>
+    <div><label for="sNum">WhatsApp de destino</label><input id="sNum" type="tel" inputmode="tel" placeholder="Em branco: você escolhe o contato" value="${esc(s.waNumber || '')}"></div>
+    <div class="acts2"><a class="btn okb" id="sWa" target="_blank" rel="noopener">Enviar texto no WhatsApp</a><button type="button" class="btn" id="sCopy">Copiar texto</button></div>
+    <div class="acts">${auto && !sentToday() ? '<button type="button" class="btn mini" id="sSkip">Já enviei</button>' : ''}<button type="button" class="btn mini" data-x>${auto ? 'Depois' : 'Fechar'}</button></div>
+  </div></div>`;
+  const sh = host.firstElementChild, ta = sh.querySelector('#sTxt'), num = sh.querySelector('#sNum');
+  ta.value = repText();
+  const sync = () => { const d = waDigits(num.value); sh.querySelector('#sWa').href = 'https://wa.me/' + (d.length >= 12 ? d : '') + '?text=' + encodeURIComponent(ta.value); };
+  sync(); ta.addEventListener('input', sync); num.addEventListener('input', sync);
+  num.addEventListener('change', () => { ST().waNumber = num.value.trim(); saveLocal(); renderSent(); });
+  sh.addEventListener('click', e => { if (e.target === sh || e.target.matches('[data-x]')) closeSheet(); });
+  sh.querySelector('#sWa').addEventListener('click', () => markSent());
+  const bp = sh.querySelector('#sPdf');
+  if (bp) bp.onclick = async () => {
+    bp.disabled = true; bp.textContent = 'Gerando PDF…';
+    try { const f = new File([await pdfBlob()], pdfName(), {type: 'application/pdf'}); await navigator.share({files: [f], title: 'Relatório de chaves ' + br(today())}); markSent(); closeSheet(); toast('Relatório enviado'); }
+    catch (e) { toast(e && e.name === 'AbortError' ? 'Envio cancelado' : 'Não consegui gerar o PDF. Confira a internet.'); bp.disabled = false; bp.textContent = 'Enviar PDF'; }
+  };
+  const bd = sh.querySelector('#sPdfDl');
+  if (bd) bd.onclick = async () => { try { await savePDF(await pdfBlob()); toast('PDF gerado'); } catch (e) { toast(e && e.code === 'declined' ? 'Download cancelado' : 'Não consegui gerar o PDF.'); } };
+  sh.querySelector('#sCopy').onclick = async () => { try { await navigator.clipboard.writeText(ta.value); toast('Texto copiado'); } catch (e) { ta.focus(); ta.select(); toast('Texto selecionado. Copie com o menu do aparelho.'); } };
+  const sk = sh.querySelector('#sSkip'); if (sk) sk.onclick = () => { markSent(); closeSheet(); toast('Marcado como enviado'); };
+}
+$('#sendNow').addEventListener('click', () => sendSheet(false));
+// A partir do horário marcado, enquanto o relatório de hoje não for enviado, o app abre o envio sozinho.
+let snoozeUntil = 0;
+function checkAuto() {
+  if (sentToday() || $('#sheetHost').firstElementChild || Date.now() < snoozeUntil) return;
+  const [h, m] = (ST().hora || '18:00').split(':').map(Number), now = new Date();
+  if (now.getHours() * 60 + now.getMinutes() >= h * 60 + m) { snoozeUntil = Date.now() + 30 * 60e3; sendSheet(true); }
+}
+setInterval(checkAuto, 30e3);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAuto(); });
+$('#dlRep').addEventListener('click', async () => {
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"';
+  const csv = '﻿Vestiário;Chave;Última pessoa;Data de retirada;Dias em aberto\n' + open.map(r => [SX[r.sexo], pad(r.num), r.nome, br(r.data), days(r)].map(q).join(';')).join('\n');
+  const blob = new Blob([csv], {type: 'text/csv'}), filename = `pendencias-chaves-${today()}.csv`;
+  try {
+    if (dl) await dl.save({filename, data: blob});
+    else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+  } catch (e) { toast('Download cancelado.'); }
+});
+
+/* ============ histórico ============ */
+function refreshDay() {
+  const d = $('#hd').value || today();
+  $('#hTitle').textContent = d === today() ? 'Entregas de hoje' : 'Entregas de ' + br(d);
+  if (unsubDay) { unsubDay(); unsubDay = null; }
+  if (mode !== 'db') { fromLocal(); return; }
+  unsubDay = db.collection('loans').where('data', '==', d).onSnapshot(sn => { dayRows = sn.docs.map(x => ({id: x.id, ...x.data()})); renderHist(); },
+    () => { $('#hist').innerHTML = '<p class="empty">Não foi possível carregar este dia.</p>'; });
+}
+const armed = new Set();
+function renderHist() {
+  const f = $('#hf').value, q = $('#hs').value.trim().toLowerCase();
+  const l = dayRows.filter(r => (!f || r.sexo === f) && (!q || r.nome.toLowerCase().includes(q) || String(r.num) === q.replace(/^0+/, ''))).sort((a, b) => a.entregueEm - b.entregueEm);
+  $('#hCount').textContent = l.length ? `${l.length} registro${l.length > 1 ? 's' : ''}` : '';
+  $('#hist').innerHTML = l.length ? l.map(r => `<div class="item"><div class="num ${r.sexo}">${pad(r.num)}</div>
+    <div class="tx"><b>${esc(r.nome)}</b><span class="small muted">${SX[r.sexo]} · ${br(r.data)}</span>
+      ${r.devolvido ? `<span class="pill ok">Devolvido OK${r.viaUrna ? ' · urna' : ''}</span> <span class="small muted">${hm(r.devolvidoEm)}</span>` : '<span class="pill late">Em aberto</span>'}</div>
+    <div class="acts">${r.devolvido ? `<button class="btn mini" data-undo="${esc(r.id)}">Desfazer OK</button>` : `<button class="btn okb mini" data-ok="${esc(r.id)}">Devolvido OK</button>`}
+      <button class="btn mini" data-del="${esc(r.id)}">${armed.has(r.id) ? 'Confirmar?' : 'Apagar'}</button></div></div>`).join('')
+    : '<p class="empty">Nenhuma chave entregue neste dia.</p>';
+}
+$('#hd').addEventListener('input', refreshDay);
+['#hf', '#hs'].forEach(s => $(s).addEventListener('input', renderHist));
+$('#hist').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return;
+  try {
+    if (b.dataset.ok) { await patch(b.dataset.ok, {devolvido: true, devolvidoEm: Date.now(), viaUrna: false}); toast('Devolvido OK'); }
+    else if (b.dataset.undo) { await patch(b.dataset.undo, {devolvido: false, devolvidoEm: null, viaUrna: false}); toast('OK desfeito'); }
+    else if (b.dataset.del) {
+      const id = b.dataset.del;
+      if (!armed.has(id)) { armed.add(id); b.textContent = 'Confirmar?'; b.style.color = 'var(--danger)'; setTimeout(() => { armed.delete(id); renderHist(); }, 4000); return; }
+      armed.delete(id); await remove(id); toast('Registro apagado');
+    }
+  } catch (err) { toast('Não foi possível salvar. Tente de novo.'); }
+});
+
+function renderAll() { renderBoards(); renderPend(); }
+
+/* ============ início ============ */
+route();
+fromLocal();
+renderSent();
+setTimeout(checkAuto, 1500);
+(async () => {
+  const c = window.claude;
+  if (!c || typeof c.use !== 'function') {
+    // app instalado no celular: registros guardados neste aparelho
+    setSync('local');
+    try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
+    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    return;
+  }
+  setSync('wait');
+  const [d, dwn] = await Promise.all(['db', 'downloads'].map(n => c.use(n).catch(() => null)));
+  dl = dwn;
+  if (!d) { setSync('local'); return; }
+  let first = true;
+  const to = setTimeout(() => { if (first) { setSync('err'); warn('Os registros estão demorando para carregar. Verifique a internet.'); } }, 10000);
+  d.collection('loans').where('devolvido', '==', false).onSnapshot(sn => {
+    if (first) { first = false; clearTimeout(to); db = d; mode = 'db'; warn(''); refreshDay(); }
+    setSync('ok'); setOpen(sn.docs.map(x => ({id: x.id, ...x.data()})));
+  }, () => {
+    clearTimeout(to);
+    if (first) { setSync('local'); warn('Não foi possível ler os registros compartilhados. Por enquanto, o que você registrar fica guardado só neste aparelho.'); }
+    else setSync('err');
+  });
+})();
+}
+</script>
+</body></html>
