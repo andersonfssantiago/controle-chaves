@@ -126,6 +126,7 @@ textarea{font-family:var(--f-body);width:100%;border:1px solid var(--line);borde
 .acts2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px}
 a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
 .nl{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.nl:last-child{border-bottom:0}.nl span{flex:1;font-weight:600}
+.alertbar{background:var(--danger);color:#fff;border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-weight:600;font-size:14px}.alertbar span{flex:1;min-width:180px}.alertbar button{background:#fff;color:var(--danger);border:0;min-height:40px}
 .warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 </style>
 </head>
@@ -138,6 +139,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 
 <main class="wrap">
   <div class="warn" id="warn" hidden></div>
+  <div class="alertbar" id="alertBar" hidden></div>
 
   <section id="v-quadro">
     <form class="card" id="quick" autocomplete="off">
@@ -380,16 +382,42 @@ async function hashPw(pw) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('controle-chaves:' + pw));
   return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
 }
-const sentToday = () => (ST().sentDays || []).includes(today());
+const sentToday = () => !missedDays().length;
+const afterHora = () => { const [h, m] = (ST().hora || '18:30').split(':').map(Number), n = new Date(); return n.getHours() * 60 + n.getMinutes() >= h * 60 + m; };
+const isoOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+// Dias (até 7 para trás, desde a instalação) em que o relatório do horário não foi enviado
+function missedDays() {
+  const s = ST(); if (!s.pw) return [];
+  const since = s.since || today(), sent = s.sentDays || [], out = [];
+  for (let i = 7; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i); const iso = isoOf(d);
+    if (iso < since || sent.includes(iso)) continue;
+    if (i === 0 && !afterHora()) continue;
+    out.push(iso);
+  }
+  return out;
+}
 function markSent() {
   const l = ST().sentDays || (ST().sentDays = []);
-  if (!l.includes(today())) l.push(today()); if (l.length > 60) l.splice(0, l.length - 60);
+  // um envio cobre os dias atrasados; o de hoje só conta a partir do horário marcado
+  for (const d of missedDays()) if (!l.includes(d)) l.push(d);
+  if (l.length > 60) l.splice(0, l.length - 60);
   saveLocal(); renderSent();
 }
+function renderAlert() {
+  const miss = missedDays(), el = $('#alertBar');
+  try { if (navigator.setAppBadge) miss.length ? navigator.setAppBadge(miss.length) : navigator.clearAppBadge(); } catch (e) {}
+  if (!miss.length) { el.hidden = true; return; }
+  const t = miss.length === 1 && miss[0] === today() ? `O relatório de hoje (${ST().hora}) ainda não foi enviado.` : `Relatório não enviado: ${miss.map(br).map(x => x.slice(0, 5)).join(', ')}.`;
+  el.innerHTML = `<span>${esc(t)}</span><button type="button" class="btn mini" id="alertGo">Enviar agora</button>`;
+  el.hidden = false;
+  $('#alertGo').onclick = () => sendSheet(true);
+}
 function renderSent() {
+  renderAlert();
   const s = ST(), el = $('#sentLine');
   const n = s.numbers.length;
-  el.innerHTML = sentToday() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Envio automático de hoje às ${esc(s.hora)}${n ? ` para ${n} número${n > 1 ? 's' : ''}` : ''}.`;
+  el.innerHTML = !sentToday() ? '<b style="color:var(--danger)">Relatório pendente de envio.</b>' : afterHora() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Lembrete de envio hoje às ${esc(s.hora)}${n ? ` para ${n} número${n > 1 ? 's' : ''}` : ''}.`;
   $('#horaTxt').textContent = s.hora;
   $('#numList').innerHTML = n ? s.numbers.map(x => `<div class="nl"><span>${esc(fmtTel(x))}</span></div>`).join('') : '<p class="small muted" style="margin:0">Nenhum número cadastrado.</p>';
   $('#setStatus').textContent = s.pw ? 'Ajustes protegidos por senha e guardados neste aparelho.' : '';
@@ -428,6 +456,7 @@ function cfgSheet(first) {
       const a = sh.querySelector('#cPw').value, b = sh.querySelector('#cPw2').value;
       if (a.length < 4) return msg('A senha precisa ter pelo menos 4 caracteres.');
       if (a !== b) return msg('As duas senhas não são iguais.');
+      if (!s.since) s.since = today();
       try { s.pw = await hashPw(a); } catch (e) { return msg('Este aparelho não conseguiu guardar a senha.'); }
     }
     s.numbers = nums; s.hora = sh.querySelector('#cHora').value || '18:30';
@@ -555,9 +584,11 @@ $('#sendNow').addEventListener('click', () => sendSheet(false));
 // A partir do horário marcado, enquanto o relatório de hoje não for enviado, o app abre o envio sozinho.
 let snoozeUntil = 0;
 function checkAuto() {
-  if (!ST().pw || sentToday() || $('#sheetHost').firstElementChild || Date.now() < snoozeUntil) return;
-  const [h, m] = (ST().hora || '18:30').split(':').map(Number), now = new Date();
-  if (now.getHours() * 60 + now.getMinutes() >= h * 60 + m) { snoozeUntil = Date.now() + 30 * 60e3; sendSheet(true); }
+  const s = ST();
+  if (s.pw && !s.since) { s.since = today(); saveLocal(); }
+  renderSent();
+  if (!s.pw || sentToday() || $('#sheetHost').firstElementChild || Date.now() < snoozeUntil) return;
+  snoozeUntil = Date.now() + 30 * 60e3; sendSheet(true);
 }
 setInterval(checkAuto, 30e3);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAuto(); });
