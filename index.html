@@ -125,6 +125,7 @@ nav.tabs a .badge{background:var(--danger);color:#fff;border-radius:99px;font-si
 textarea{font-family:var(--f-body);width:100%;border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--surface-2);font-size:14px}
 .acts2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:8px}
 a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
+.nl{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.nl:last-child{border-bottom:0}.nl span{flex:1;font-weight:600}
 .warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 </style>
 </head>
@@ -182,10 +183,10 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
     <div class="card">
       <div class="card-h"><h2>Envio diário do relatório</h2></div>
       <p class="small muted" style="margin:0 0 12px">No horário marcado, o app abre o relatório do dia pronto para enviar no WhatsApp. Se o app estiver fechado, ele abre o relatório assim que você entrar.</p>
-      <div class="row">
-        <div><label for="setWa">WhatsApp de destino (com DDD)</label><input id="setWa" type="tel" inputmode="tel" placeholder="(27) 99999-9999"></div>
-        <div><label for="setHora">Horário do envio</label><input id="setHora" type="time" value="18:00"></div>
-      </div>
+      <div class="small" style="margin-bottom:6px"><b>Horário:</b> <span id="horaTxt"></span></div>
+      <div class="small" style="margin-bottom:4px"><b>Números que recebem o relatório:</b></div>
+      <div id="numList"></div>
+      <div class="btns" style="margin-top:12px"><button class="btn" id="editCfg" type="button">Incluir ou excluir números (pede a senha)</button></div>
       <p class="small muted" id="setStatus" style="margin:10px 0 0"></p>
     </div>
   </section>
@@ -369,7 +370,16 @@ function repText() {
   return t;
 }
 /* ============ relatório em PDF e envio ============ */
-const ST = () => local.settings || (local.settings = {waNumber: '', hora: '18:00', sentDays: []});
+const ST = () => {
+  const s = local.settings || (local.settings = {numbers: [], hora: '18:30', sentDays: []});
+  if (!s.v2) { s.numbers = s.waNumber ? [s.waNumber] : (s.numbers || []); delete s.waNumber; s.hora = '18:30'; s.v2 = true; }
+  return s;
+};
+const fmtTel = v => { let d = String(v).replace(/\D/g, ''); if (d.startsWith('55') && d.length > 11) d = d.slice(2); return d.length === 11 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length === 10 ? `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}` : v; };
+async function hashPw(pw) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('controle-chaves:' + pw));
+  return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('');
+}
 const sentToday = () => (ST().sentDays || []).includes(today());
 function markSent() {
   const l = ST().sentDays || (ST().sentDays = []);
@@ -378,13 +388,68 @@ function markSent() {
 }
 function renderSent() {
   const s = ST(), el = $('#sentLine');
-  el.innerHTML = sentToday() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Envio automático de hoje às ${esc(s.hora || '18:00')}${s.waNumber ? ' para ' + esc(s.waNumber) : ''}.`;
-  $('#setStatus').textContent = s.waNumber ? 'Ajustes guardados neste aparelho.' : 'Sem número: no envio, você escolhe o contato no WhatsApp.';
-  if (document.activeElement !== $('#setWa')) $('#setWa').value = s.waNumber || '';
-  if (document.activeElement !== $('#setHora')) $('#setHora').value = s.hora || '18:00';
+  const n = s.numbers.length;
+  el.innerHTML = sentToday() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Envio automático de hoje às ${esc(s.hora)}${n ? ` para ${n} número${n > 1 ? 's' : ''}` : ''}.`;
+  $('#horaTxt').textContent = s.hora;
+  $('#numList').innerHTML = n ? s.numbers.map(x => `<div class="nl"><span>${esc(fmtTel(x))}</span></div>`).join('') : '<p class="small muted" style="margin:0">Nenhum número cadastrado.</p>';
+  $('#setStatus').textContent = s.pw ? 'Ajustes protegidos por senha e guardados neste aparelho.' : '';
 }
-$('#setWa').addEventListener('change', e => { ST().waNumber = e.target.value.trim(); saveLocal(); renderSent(); toast('Número guardado'); });
-$('#setHora').addEventListener('change', e => { ST().hora = e.target.value || '18:00'; saveLocal(); renderSent(); toast('Horário guardado'); });
+/* ---- senha e configuração ---- */
+function cfgSheet(first) {
+  const s = ST(), host = $('#sheetHost');
+  let nums = s.numbers.slice();
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>${first ? 'Configurar o app' : 'Números e horário'}</h2>${first ? '' : '<button class="btn mini" data-x>Fechar</button>'}</div>
+    ${first ? '<p class="small muted" style="margin:0">Cadastre os números que vão receber o relatório diário e crie uma senha. Depois, só com essa senha será possível incluir ou excluir números.</p>' : ''}
+    <div><label for="cNum">Incluir número de WhatsApp (com DDD)</label><div style="display:flex;gap:8px"><input id="cNum" type="tel" inputmode="tel" placeholder="(27) 99999-9999"><button type="button" class="btn" id="cAdd">Incluir</button></div></div>
+    <div id="cList"></div>
+    <div><label for="cHora">Horário do envio automático</label><input id="cHora" type="time" value="${esc(s.hora)}"></div>
+    ${first ? `<div><label for="cPw">Crie uma senha (mínimo 4 caracteres)</label><input id="cPw" type="password" autocomplete="new-password"></div>
+    <div><label for="cPw2">Repita a senha</label><input id="cPw2" type="password" autocomplete="new-password"></div>` : ''}
+    <p class="msg err" id="cMsg"></p>
+    <button type="button" class="btn pri" id="cSave">${first ? 'Salvar e começar' : 'Salvar'}</button>
+  </div></div>`;
+  const sh = host.firstElementChild, msg = t => sh.querySelector('#cMsg').textContent = t;
+  const draw = () => { sh.querySelector('#cList').innerHTML = nums.map((x, i) => `<div class="nl"><span>${esc(fmtTel(x))}</span><button type="button" class="btn mini" data-rm="${i}">Excluir</button></div>`).join(''); };
+  draw();
+  sh.querySelector('#cAdd').onclick = () => {
+    const v = sh.querySelector('#cNum').value.trim(), d = waDigits(v);
+    if (d.length < 12) return msg('Número inválido. Use DDD + número, ex.: (27) 99999-9999.');
+    if (nums.some(x => waDigits(x) === d)) return msg('Esse número já está na lista.');
+    nums.push(v); sh.querySelector('#cNum').value = ''; msg(''); draw();
+  };
+  sh.querySelector('#cList').addEventListener('click', e => { const b = e.target.closest('[data-rm]'); if (b) { nums.splice(+b.dataset.rm, 1); draw(); } });
+  sh.addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  sh.querySelector('#cSave').onclick = async () => {
+    const pending = sh.querySelector('#cNum').value.trim();
+    if (pending) { sh.querySelector('#cAdd').click(); if (sh.querySelector('#cNum').value.trim()) return; }
+    if (!nums.length) return msg('Inclua pelo menos um número.');
+    if (first) {
+      const a = sh.querySelector('#cPw').value, b = sh.querySelector('#cPw2').value;
+      if (a.length < 4) return msg('A senha precisa ter pelo menos 4 caracteres.');
+      if (a !== b) return msg('As duas senhas não são iguais.');
+      try { s.pw = await hashPw(a); } catch (e) { return msg('Este aparelho não conseguiu guardar a senha.'); }
+    }
+    s.numbers = nums; s.hora = sh.querySelector('#cHora').value || '18:30';
+    saveLocal(); renderSent(); closeSheet(); toast(first ? 'App configurado' : 'Ajustes salvos');
+  };
+}
+function askPw(then) {
+  const host = $('#sheetHost');
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>Digite a senha</h2><button class="btn mini" data-x>Fechar</button></div>
+    <p class="small muted" style="margin:0">Para incluir ou excluir números, digite a senha criada na instalação.</p>
+    <input id="pw" type="password" autocomplete="current-password">
+    <p class="msg err" id="pMsg"></p>
+    <button type="button" class="btn pri" id="pOk">Continuar</button></div></div>`;
+  const sh = host.firstElementChild;
+  sh.addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  const go = async () => { if (await hashPw(sh.querySelector('#pw').value) === ST().pw) then(); else { sh.querySelector('#pMsg').textContent = 'Senha incorreta.'; sh.querySelector('#pw').select(); } };
+  sh.querySelector('#pOk').onclick = go;
+  sh.querySelector('#pw').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  sh.querySelector('#pw').focus();
+}
+$('#editCfg').addEventListener('click', () => ST().pw ? askPw(() => cfgSheet(false)) : cfgSheet(true));
 function movesToday() {
   const t = today(), isT = ts => { if (!ts) return false; const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) === t; };
   let rows = null;
@@ -466,17 +531,15 @@ function sendSheet(auto) {
     <div class="small muted">${open.length} chave${open.length === 1 ? '' : 's'} faltando agora (${nF} F, ${nM} M).${canFiles ? ' Toque em "Enviar PDF" e escolha o WhatsApp.' : ''}</div>
     ${canFiles ? '<button type="button" class="btn pri" id="sPdf">Enviar PDF</button>' : '<button type="button" class="btn pri" id="sPdfDl">Baixar PDF</button>'}
     <div><label for="sTxt">Texto (pode editar antes de enviar)</label><textarea id="sTxt" rows="8"></textarea></div>
-    <div><label for="sNum">WhatsApp de destino</label><input id="sNum" type="tel" inputmode="tel" placeholder="Em branco: você escolhe o contato" value="${esc(s.waNumber || '')}"></div>
-    <div class="acts2"><a class="btn okb" id="sWa" target="_blank" rel="noopener">Enviar texto no WhatsApp</a><button type="button" class="btn" id="sCopy">Copiar texto</button></div>
+    <div class="small muted">Enviar o texto direto para:</div>
+    <div class="acts2">${s.numbers.map((x, i) => `<a class="btn okb" data-wa="${i}" target="_blank" rel="noopener">${esc(fmtTel(x))}</a>`).join('') || '<a class="btn okb" data-wa="-1" target="_blank" rel="noopener">Escolher contato no WhatsApp</a>'}<button type="button" class="btn" id="sCopy">Copiar texto</button></div>
     <div class="acts">${auto && !sentToday() ? '<button type="button" class="btn mini" id="sSkip">Já enviei</button>' : ''}<button type="button" class="btn mini" data-x>${auto ? 'Depois' : 'Fechar'}</button></div>
   </div></div>`;
-  const sh = host.firstElementChild, ta = sh.querySelector('#sTxt'), num = sh.querySelector('#sNum');
+  const sh = host.firstElementChild, ta = sh.querySelector('#sTxt');
   ta.value = repText();
-  const sync = () => { const d = waDigits(num.value); sh.querySelector('#sWa').href = 'https://wa.me/' + (d.length >= 12 ? d : '') + '?text=' + encodeURIComponent(ta.value); };
-  sync(); ta.addEventListener('input', sync); num.addEventListener('input', sync);
-  num.addEventListener('change', () => { ST().waNumber = num.value.trim(); saveLocal(); renderSent(); });
-  sh.addEventListener('click', e => { if (e.target === sh || e.target.matches('[data-x]')) closeSheet(); });
-  sh.querySelector('#sWa').addEventListener('click', () => markSent());
+  const sync = () => sh.querySelectorAll('[data-wa]').forEach(a => { const d = a.dataset.wa === '-1' ? '' : waDigits(s.numbers[+a.dataset.wa]); a.href = 'https://wa.me/' + d + '?text=' + encodeURIComponent(ta.value); });
+  sync(); ta.addEventListener('input', sync);
+  sh.addEventListener('click', e => { if (e.target === sh || e.target.matches('[data-x]')) closeSheet(); if (e.target.closest('[data-wa]')) markSent(); });
   const bp = sh.querySelector('#sPdf');
   if (bp) bp.onclick = async () => {
     bp.disabled = true; bp.textContent = 'Gerando PDF…';
@@ -492,8 +555,8 @@ $('#sendNow').addEventListener('click', () => sendSheet(false));
 // A partir do horário marcado, enquanto o relatório de hoje não for enviado, o app abre o envio sozinho.
 let snoozeUntil = 0;
 function checkAuto() {
-  if (sentToday() || $('#sheetHost').firstElementChild || Date.now() < snoozeUntil) return;
-  const [h, m] = (ST().hora || '18:00').split(':').map(Number), now = new Date();
+  if (!ST().pw || sentToday() || $('#sheetHost').firstElementChild || Date.now() < snoozeUntil) return;
+  const [h, m] = (ST().hora || '18:30').split(':').map(Number), now = new Date();
   if (now.getHours() * 60 + now.getMinutes() >= h * 60 + m) { snoozeUntil = Date.now() + 30 * 60e3; sendSheet(true); }
 }
 setInterval(checkAuto, 30e3);
@@ -550,7 +613,7 @@ function renderAll() { renderBoards(); renderPend(); }
 route();
 fromLocal();
 renderSent();
-setTimeout(checkAuto, 1500);
+setTimeout(() => { if (!ST().pw) cfgSheet(true); else checkAuto(); }, 1200);
 (async () => {
   const c = window.claude;
   if (!c || typeof c.use !== 'function') {
