@@ -94,6 +94,7 @@ input,select{width:100%;min-height:46px;padding:8px 12px;border:1px solid var(--
 .bF .tag{--k:var(--f)}.bM .tag{--k:var(--m)}
 .tag.out{background:var(--surface-2);border:2px dashed var(--k);color:var(--k)}
 .tag.late{border:2px solid var(--danger);color:var(--danger);background:var(--danger-soft)}
+.tag.off{background:repeating-linear-gradient(135deg,var(--surface-2) 0 6px,var(--line) 6px 8px);color:var(--muted);border:2px solid var(--line)}
 .tag .who{font-size:10px;font-weight:500;line-height:1.1;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;color:var(--muted)}
 .legend i{display:inline-block;width:12px;height:16px;border-radius:3px;vertical-align:-3px;margin-right:6px}
@@ -166,6 +167,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
       <span><i style="background:var(--f)"></i><i style="background:var(--m)"></i>No claviculário</span>
       <span><i style="border:2px dashed var(--muted)"></i>Em uso hoje</span>
       <span><i style="border:2px solid var(--danger);background:var(--danger-soft)"></i>Não devolvida de dia anterior</span>
+      <span><i style="background:repeating-linear-gradient(135deg,var(--surface-2) 0 3px,var(--muted) 3px 4px)"></i>Armário inutilizado</span>
       <span>Toque numa chave para entregar ou dar baixa.</span>
     </div>
   </section>
@@ -182,6 +184,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
     </div>
     <div class="card"><div class="card-h"><h2 style="color:var(--f)">Feminino</h2><span class="pill late" id="pFc"></span></div><div id="pF"></div></div>
     <div class="card"><div class="card-h"><h2 style="color:var(--m)">Masculino</h2><span class="pill late" id="pMc"></span></div><div id="pM"></div></div>
+    <div class="card"><div class="card-h"><h2>Armários inutilizados</h2><span class="pill today" id="pXc"></span></div><p class="small muted" style="margin:0 0 6px">Não contam como chaves faltando. Para inutilizar, toque no armário no Quadro.</p><div id="pX"></div></div>
     <div class="card">
       <div class="card-h"><h2>Envio diário do relatório</h2></div>
       <p class="small muted" style="margin:0 0 12px">No horário marcado, o app abre o relatório do dia pronto para enviar no WhatsApp. Se o app estiver fechado, ele abre o relatório assim que você entrar.</p>
@@ -235,7 +238,9 @@ const LS = 'controle-chaves-v1';
 let mode = 'local', db = null, dl = null, unsubDay = null;
 let local = {loans: {}};
 try { const raw = localStorage.getItem(LS); if (raw) local = JSON.parse(raw) || local; if (!local.loans) local.loans = {}; } catch (e) {}
-let open = [], dayRows = [], sexo = 'F';
+let open = [], dayRows = [], sexo = 'F', lockers = {};
+const MOTIVOS = ['Chave quebrada', 'Miolo quebrado', 'Porta torta', 'Armário não fecha', 'Outro'];
+const offOf = (s, n) => lockers[s + '-' + pad(n)];
 
 function saveLocal() {
   // guarda 1 ano de registros devolvidos; os em aberto ficam sempre
@@ -244,6 +249,7 @@ function saveLocal() {
   try { localStorage.setItem(LS, JSON.stringify(local)); } catch (e) { toast('Não foi possível guardar neste aparelho'); }
 }
 function fromLocal() {
+  if (mode !== 'db') lockers = local.lockers || {};
   const all = Object.entries(local.loans).map(([id, r]) => ({id, ...r}));
   setOpen(all.filter(r => !r.devolvido));
   dayRows = all.filter(r => r.data === ($('#hd').value || today())); renderHist();
@@ -263,6 +269,10 @@ async function patch(id, ch) {
 async function remove(id) {
   if (mode === 'db') await db.collection('loans').doc(id).delete();
   else { delete local.loans[id]; saveLocal(); fromLocal(); }
+}
+async function setLocker(k, v) {
+  if (mode === 'db') { if (v) await db.collection('lockers').doc(k).set(v); else await db.collection('lockers').doc(k).delete(); }
+  else { local.lockers = local.lockers || {}; if (v) local.lockers[k] = v; else delete local.lockers[k]; saveLocal(); fromLocal(); }
 }
 const openOf = (s, n) => open.find(r => r.sexo === s && r.num === n);
 const isLate = r => r.data < today();
@@ -297,6 +307,8 @@ $('#quick').addEventListener('submit', async e => {
   const n = +$('#qn').value, nome = $('#qp').value.trim(), data = $('#qd').value || today();
   if (!inRange(sexo, n)) return say(`No ${SX[sexo].toLowerCase()}, o número da chave vai de ${RANGE[sexo][0]} a ${RANGE[sexo][1]}.`);
   if (!nome) return say('Escreva o nome de quem está levando.');
+  const xo = offOf(sexo, n);
+  if (xo) return say(`O armário ${sexo} ${pad(n)} está inutilizado (${xo.motivo}). Libere o armário no Quadro antes de entregar a chave.`);
   const ex = openOf(sexo, n);
   if (ex) return say(`A chave ${sexo} ${pad(n)} está com ${ex.nome} desde ${br(ex.data)}. Dê baixa nela antes de entregar de novo.`);
   try { await addLoan(sexo, n, nome, data); say(`Chave ${SX[sexo]} ${pad(n)} entregue para ${nome}.`, true); $('#qn').value = ''; $('#qp').value = ''; $('#qn').focus(); }
@@ -304,29 +316,51 @@ $('#quick').addEventListener('submit', async e => {
 });
 
 /* ============ quadro ============ */
+const offList = () => Object.entries(lockers).map(([k, v]) => ({sexo: k[0], num: +k.slice(2), ...v})).filter(x => !openOf(x.sexo, x.num)).sort((a, b) => a.sexo.localeCompare(b.sexo) || a.num - b.num);
 function renderBoards() {
   for (const s of ['F', 'M']) {
-    let h = '', used = 0, late = 0;
+    let h = '', used = 0, late = 0, off = 0;
     for (let n = RANGE[s][0]; n <= RANGE[s][1]; n++) {
-      const r = openOf(s, n);
+      const r = openOf(s, n), x = !r && offOf(s, n);
       if (r) { used++; if (isLate(r)) late++; }
-      const cls = r ? (isLate(r) ? 'tag out late' : 'tag out') : 'tag';
-      const t = r ? `Chave ${s} ${pad(n)}: com ${r.nome} desde ${br(r.data)}` : `Chave ${s} ${pad(n)}: disponível`;
-      h += `<button type="button" class="${cls}" data-s="${s}" data-n="${n}" aria-label="${esc(t)}">${pad(n)}${r ? `<span class="who">${esc(r.nome.split(' ')[0])}</span>` : ''}</button>`;
+      if (x) off++;
+      const cls = r ? (isLate(r) ? 'tag out late' : 'tag out') : x ? 'tag off' : 'tag';
+      const t = r ? `Chave ${s} ${pad(n)}: com ${r.nome} desde ${br(r.data)}` : x ? `Armário ${s} ${pad(n)}: inutilizado (${x.motivo})` : `Chave ${s} ${pad(n)}: disponível`;
+      h += `<button type="button" class="${cls}" data-s="${s}" data-n="${n}" aria-label="${esc(t)}">${pad(n)}${r ? `<span class="who">${esc(r.nome.split(' ')[0])}</span>` : x ? '<span class="who">inutil.</span>' : ''}</button>`;
     }
     $('#g' + s).innerHTML = h;
-    $('#c' + s).textContent = `${RANGE[s][1] - RANGE[s][0] + 1 - used} no quadro · ${used} em uso${late ? ` · ${late} atrasada${late > 1 ? 's' : ''}` : ''}`;
+    $('#c' + s).textContent = `${RANGE[s][1] - RANGE[s][0] + 1 - used - off} no quadro · ${used} em uso${late ? ` · ${late} atrasada${late > 1 ? 's' : ''}` : ''}${off ? ` · ${off} inutilizado${off > 1 ? 's' : ''}` : ''}`;
   }
-  const tot = open.length, lt = open.filter(isLate).length;
-  $('#kpis').innerHTML = `<div class="kpi"><b>${TOTAL - tot}</b><span>no claviculário</span></div><div class="kpi"><b>${tot}</b><span>em uso</span></div><div class="kpi${lt ? ' late' : ''}"><b>${lt}</b><span>de dias anteriores</span></div>`;
+  const tot = open.length, lt = open.filter(isLate).length, nOff = offList().length;
+  $('#kpis').innerHTML = `<div class="kpi"><b>${TOTAL - tot - nOff}</b><span>no claviculário</span></div><div class="kpi"><b>${tot}</b><span>em uso</span></div><div class="kpi${lt ? ' late' : ''}"><b>${lt}</b><span>de dias anteriores</span></div>`;
+  $('#kpis').style.gridTemplateColumns = nOff ? 'repeat(4,minmax(0,1fr))' : '';
+  if (nOff) $('#kpis').insertAdjacentHTML('beforeend', `<div class="kpi"><b>${nOff}</b><span>inutilizados</span></div>`);
   const bd = $('#navBadge'); bd.textContent = tot; bd.hidden = !tot;
 }
 document.querySelector('#v-quadro').addEventListener('click', e => { const b = e.target.closest('.tag'); if (b) openKey(b.dataset.s, +b.dataset.n); });
 
 /* ============ folha da chave ============ */
 function closeSheet() { $('#sheetHost').innerHTML = ''; }
+function offSheet(s, n, x) {
+  const host = $('#sheetHost'), k = s + '-' + pad(n);
+  host.innerHTML = `<div class="sheet-bg" data-x><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2 style="color:var(--${s.toLowerCase()})">Armário ${SX[s]} ${pad(n)}</h2><button class="btn mini" data-x>Fechar</button></div>
+    ${x ? `<div><span class="pill late">Inutilizado</span> desde ${br(x.desde)}<br><b>${esc(x.motivo)}</b>${x.obs ? `<br><span class="small muted">${esc(x.obs)}</span>` : ''}</div>
+      <button class="btn okb" type="button" id="xon">Liberar armário (voltou a funcionar)</button>` : `
+      <p class="small muted" style="margin:0">O armário fica fora de uso. A chave não conta como faltando e não pode ser entregue até você liberar.</p>
+      <div><label for="xm">Motivo</label><select id="xm">${MOTIVOS.map(m => `<option>${m}</option>`).join('')}</select></div>
+      <div><label for="xo">Observação (opcional)</label><input id="xo" maxlength="120" placeholder="Ex.: chamado aberto na manutenção"></div>
+      <button class="btn pri" type="button" id="xoff">Inutilizar armário</button>`}</div></div>`;
+  host.querySelector('.sheet-bg').addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  if (x) $('#xon').onclick = async () => { try { await setLocker(k, null); closeSheet(); toast(`Armário ${s} ${pad(n)} liberado`); } catch (e) { toast('Não foi possível salvar.'); } };
+  else $('#xoff').onclick = async () => {
+    try { await setLocker(k, {motivo: $('#xm').value, obs: $('#xo').value.trim(), desde: today()}); closeSheet(); toast(`Armário ${s} ${pad(n)} inutilizado`); }
+    catch (e) { toast('Não foi possível salvar.'); }
+  };
+}
 function openKey(s, n) {
-  const r = openOf(s, n), host = $('#sheetHost');
+  const r = openOf(s, n), x = !r && offOf(s, n), host = $('#sheetHost');
+  if (x) return offSheet(s, n, x);
   const head = `<div class="card-h" style="margin:0"><h2 style="color:var(--${s.toLowerCase()})">Chave ${SX[s]} ${pad(n)}</h2><button class="btn mini" data-x>Fechar</button></div>`;
   host.innerHTML = `<div class="sheet-bg" data-x><div class="sheet" role="dialog" aria-modal="true">${head}${r ? `
       <div>Com <b>${esc(r.nome)}</b><br><span class="small muted">Retirada em ${br(r.data)}</span> ${isLate(r) ? '<span class="pill late">não devolvida no dia</span>' : ''}</div>
@@ -334,13 +368,15 @@ function openKey(s, n) {
       <button class="btn okb" type="button" id="dok">Devolvido OK</button>` : `
       <div><label for="dn">Nome de quem leva</label><input id="dn" maxlength="80" autocapitalize="words"></div>
       <div><label for="dd">Data</label><input id="dd" type="date" value="${today()}"></div>
-      <button class="btn pri" type="button" id="dgo">Entregar</button>`}</div></div>`;
+      <button class="btn pri" type="button" id="dgo">Entregar</button>
+      <button class="btn" type="button" id="doff">Inutilizar este armário</button>`}</div></div>`;
   host.querySelector('.sheet-bg').addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
   if (r) $('#dok').onclick = async () => {
     try { await patch(r.id, {devolvido: true, devolvidoEm: Date.now(), viaUrna: $('#durna').checked}); closeSheet(); toast(`Chave ${s} ${pad(n)} devolvida. OK.`); }
     catch (e) { toast('Não foi possível salvar a devolução.'); }
   };
-  else $('#dgo').onclick = async () => {
+  if (!r) $('#doff').onclick = () => offSheet(s, n, null);
+  if (!r) $('#dgo').onclick = async () => {
     const nome = $('#dn').value.trim(); if (!nome) { $('#dn').focus(); return; }
     try { await addLoan(s, n, nome, $('#dd').value || today()); closeSheet(); toast(`Chave ${s} ${pad(n)} entregue para ${nome}.`); }
     catch (e) { toast('Não foi possível salvar.'); }
@@ -349,7 +385,15 @@ function openKey(s, n) {
 }
 
 /* ============ pendências ============ */
+function renderOff() {
+  const l = offList();
+  $('#pXc').textContent = l.length; $('#pXc').hidden = !l.length;
+  $('#pX').innerHTML = l.length ? l.map(x => `<div class="item"><div class="num ${x.sexo}">${pad(x.num)}</div>
+    <div class="tx"><b>${esc(x.motivo)}</b><span class="small muted">${SX[x.sexo]} · desde ${br(x.desde)}${x.obs ? ' · ' + esc(x.obs) : ''}</span></div>
+    <button class="btn mini" data-lib="${x.sexo}-${pad(x.num)}">Liberar</button></div>`).join('') : '<p class="empty">Nenhum armário inutilizado.</p>';
+}
 function renderPend() {
+  renderOff();
   const d = new Date(); $('#repWhen').textContent = `${br(today())} às ${pad(d.getHours())}:${pad(d.getMinutes())}`;
   for (const s of ['F', 'M']) {
     const l = open.filter(r => r.sexo === s);
@@ -361,6 +405,8 @@ function renderPend() {
   }
 }
 $('#v-pendencias').addEventListener('click', async e => {
+  const lb = e.target.closest('[data-lib]');
+  if (lb) { try { await setLocker(lb.dataset.lib, null); toast('Armário liberado'); } catch (err) { toast('Não foi possível salvar.'); } return; }
   const b = e.target.closest('[data-ok]'); if (!b) return;
   b.disabled = true; try { await patch(b.dataset.ok, {devolvido: true, devolvidoEm: Date.now(), viaUrna: true}); toast('Devolvido OK'); } catch (err) { b.disabled = false; toast('Não foi possível salvar.'); }
 });
@@ -373,6 +419,8 @@ function repText() {
     t += l.length ? l.map(r => `Chave ${pad(r.num)} – ${r.nome} (retirada ${br(r.data)})`).join('\n') : 'Nenhuma pendência';
     t += '\n';
   }
+  const off = offList();
+  if (off.length) t += `\nARMÁRIOS INUTILIZADOS (${off.length})\n` + off.map(x => `${x.sexo} ${pad(x.num)} – ${x.motivo}${x.obs ? ' (' + x.obs + ')' : ''} desde ${br(x.desde)}`).join('\n') + '\n';
   return t;
 }
 /* ============ relatório em PDF e envio ============ */
@@ -511,7 +559,8 @@ function buildPDF(JsPDF) {
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(`Vestiários do centro cirúrgico - ${br(today())} às ${pad(now.getHours())}:${pad(now.getMinutes())}`, L, 58);
   let y = 110;
   const mv = movesToday(), late = open.filter(isLate).length;
-  const kp = [['No claviculário', TOTAL - open.length, 0], ['Não devolvidas', open.length, 1], ['De dias anteriores', late, 1]];
+  const offL = offList();
+  const kp = [['No claviculário', TOTAL - open.length - offL.length, 0], ['Não devolvidas', open.length, 1], ['De dias anteriores', late, 1]];
   if (mv) kp.push(['Entregues hoje', mv.entregues, 0], ['Devolvidas hoje', mv.devolvidas, 0]);
   const bw = (R - L - (kp.length - 1) * 8) / kp.length;
   kp.forEach(([t, v, warnc], i) => {
@@ -542,6 +591,22 @@ function buildPDF(JsPDF) {
       y += 20;
     });
     y += 26;
+  }
+  if (offL.length) {
+    if (y > 720) { doc.addPage(); y = 50; }
+    doc.setTextColor(...grey); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(`Armários inutilizados - ${offL.length}`, L, y); y += 12;
+    doc.setFillColor(...grey); doc.rect(L, y, R - L, 20, 'F'); doc.setTextColor(255); doc.setFontSize(9.5);
+    ['Armário', 'Motivo', 'Observação', 'Desde'].forEach((t, i) => doc.text(t, [L, L + 70, L + 220, L + 430][i] + 6, y + 13)); y += 20;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
+    offL.forEach((x, i) => {
+      if (y > 790) { doc.addPage(); y = 50; }
+      if (i % 2) { doc.setFillColor(246, 248, 251); doc.rect(L, y, R - L, 20, 'F'); }
+      doc.setTextColor(...navy);
+      doc.text(`${x.sexo} ${pad(x.num)}`, L + 6, y + 14); doc.text(x.motivo, L + 76, y + 14);
+      doc.text(doc.splitTextToSize(x.obs || '-', 200)[0], L + 226, y + 14); doc.text(br(x.desde), L + 436, y + 14);
+      y += 20;
+    });
+    y += 22;
   }
   if (mv && mv.urna) { doc.setTextColor(...grey); doc.setFontSize(9.5); doc.text(`${mv.urna} das devoluções de hoje foram pela urna.`, L, Math.min(y, 800)); }
   doc.setTextColor(...grey); doc.setFontSize(8.5); doc.text('Gerado pelo app Controle de Chaves', L, 820);
@@ -664,6 +729,7 @@ setTimeout(() => { if (!ST().pw) cfgSheet(true); else checkAuto(); }, 1200);
   if (!d) { setSync('local'); return; }
   let first = true;
   const to = setTimeout(() => { if (first) { setSync('err'); warn('Os registros estão demorando para carregar. Verifique a internet.'); } }, 10000);
+  d.collection('lockers').onSnapshot(sn => { lockers = Object.fromEntries(sn.docs.map(x => [x.id, x.data()])); renderAll(); }, () => {});
   d.collection('loans').where('devolvido', '==', false).onSnapshot(sn => {
     if (first) { first = false; clearTimeout(to); db = d; mode = 'db'; warn(''); refreshDay(); }
     setSync('ok'); setOpen(sn.docs.map(x => ({id: x.id, ...x.data()})));
