@@ -2,7 +2,7 @@
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Controle de Chaves</title>
-<meta name="claude:search" content="Aplicativo de bolso de claviculário para registrar a entrega e a devolução das chaves dos armários dos vestiários feminino e masculino, numeradas de 1 a 60. Mostra um quadro de chaves com as disponíveis e as em uso, um formulário rápido de entrega, a marcação de devolvido OK e um relatório das chaves não devolvidas com a última pessoa que pegou cada uma. Pode ser instalado no celular como app.">
+<meta name="claude:search" content="Aplicativo de bolso de claviculário para registrar a entrega e a devolução das chaves dos armários dos vestiários feminino e masculino, numeradas de 1 a 65 no feminino e de 3 a 66 no masculino. Mostra um quadro de chaves com as disponíveis e as em uso, um formulário rápido de entrega, a marcação de devolvido OK e um relatório das chaves não devolvidas com a última pessoa que pegou cada uma. Pode ser instalado no celular como app.">
 <meta name="theme-color" content="#102A43">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon-180.png">
@@ -15,7 +15,7 @@
 <style>
 /* VOICE: o mesmo app de bolso do Minhas Hora$$ e da Minha RTA, calmo e objetivo.
    IDEA: o claviculário, um quadro de etiquetas numeradas penduradas em ganchos.
-   PICTURE: os dois quadros de 60 chaves (F e M); a chave que saiu deixa o gancho vazio com o nome de quem levou.
+   PICTURE: os dois quadros de chaves (F 1 a 65, M 3 a 66); a chave que saiu deixa o gancho vazio com o nome de quem levou.
    COLOUR and TYPE: azul-marinho, verde-petróleo e branco; vinho para F, azul para M, vermelho para atraso; Sora e Inter.
    LAYOUT: uma coluna para celular, cartões, navegação fixa embaixo com 3 abas. */
 :root{
@@ -150,7 +150,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
             <button type="button" data-s="F" aria-pressed="true">F</button>
             <button type="button" data-s="M" aria-pressed="false">M</button>
           </div></div>
-        <div><label for="qn">Nº da chave (1 a 60)</label><input id="qn" type="number" inputmode="numeric" min="1" max="60" required></div>
+        <div><label for="qn" id="qnl">Nº da chave (1 a 65)</label><input id="qn" type="number" inputmode="numeric" min="1" max="65" required></div>
         <div class="full"><label for="qp">Nome de quem leva</label><input id="qp" required maxlength="80" placeholder="Nome completo" autocapitalize="words"></div>
         <div class="full"><label for="qd">Data</label><input id="qd" type="date" required></div>
         <div class="full"><button class="btn pri" type="submit">Entregar chave</button></div>
@@ -224,6 +224,9 @@ const today = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d
 const br = s => s ? s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4) : '';
 const hm = t => { if (!t) return ''; const d = new Date(t); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const SX = {F: 'Feminino', M: 'Masculino'};
+const RANGE = {F: [1, 65], M: [3, 66]}; // numeração dos armários
+const TOTAL = RANGE.F[1] - RANGE.F[0] + 1 + RANGE.M[1] - RANGE.M[0] + 1;
+const inRange = (s, n) => Number.isInteger(n) && n >= RANGE[s][0] && n <= RANGE[s][1];
 const LS = 'controle-chaves-v1';
 
 /* ============ dados ============
@@ -286,12 +289,13 @@ $('#qd').value = today(); $('#hd').value = today();
 /* ============ entrega rápida ============ */
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
   sexo = b.dataset.s; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  const [a, z] = RANGE[sexo]; $('#qnl').textContent = `Nº da chave (${a} a ${z})`; $('#qn').min = a; $('#qn').max = z;
 }));
 function say(t, ok) { const m = $('#qmsg'); m.textContent = t; m.className = 'msg ' + (ok ? 'good' : 'err'); }
 $('#quick').addEventListener('submit', async e => {
   e.preventDefault();
   const n = +$('#qn').value, nome = $('#qp').value.trim(), data = $('#qd').value || today();
-  if (!(n >= 1 && n <= 60 && Number.isInteger(n))) return say('O número da chave vai de 1 a 60.');
+  if (!inRange(sexo, n)) return say(`No ${SX[sexo].toLowerCase()}, o número da chave vai de ${RANGE[sexo][0]} a ${RANGE[sexo][1]}.`);
   if (!nome) return say('Escreva o nome de quem está levando.');
   const ex = openOf(sexo, n);
   if (ex) return say(`A chave ${sexo} ${pad(n)} está com ${ex.nome} desde ${br(ex.data)}. Dê baixa nela antes de entregar de novo.`);
@@ -303,7 +307,7 @@ $('#quick').addEventListener('submit', async e => {
 function renderBoards() {
   for (const s of ['F', 'M']) {
     let h = '', used = 0, late = 0;
-    for (let n = 1; n <= 60; n++) {
+    for (let n = RANGE[s][0]; n <= RANGE[s][1]; n++) {
       const r = openOf(s, n);
       if (r) { used++; if (isLate(r)) late++; }
       const cls = r ? (isLate(r) ? 'tag out late' : 'tag out') : 'tag';
@@ -311,10 +315,10 @@ function renderBoards() {
       h += `<button type="button" class="${cls}" data-s="${s}" data-n="${n}" aria-label="${esc(t)}">${pad(n)}${r ? `<span class="who">${esc(r.nome.split(' ')[0])}</span>` : ''}</button>`;
     }
     $('#g' + s).innerHTML = h;
-    $('#c' + s).textContent = `${60 - used} no quadro · ${used} em uso${late ? ` · ${late} atrasada${late > 1 ? 's' : ''}` : ''}`;
+    $('#c' + s).textContent = `${RANGE[s][1] - RANGE[s][0] + 1 - used} no quadro · ${used} em uso${late ? ` · ${late} atrasada${late > 1 ? 's' : ''}` : ''}`;
   }
   const tot = open.length, lt = open.filter(isLate).length;
-  $('#kpis').innerHTML = `<div class="kpi"><b>${120 - tot}</b><span>no claviculário</span></div><div class="kpi"><b>${tot}</b><span>em uso</span></div><div class="kpi${lt ? ' late' : ''}"><b>${lt}</b><span>de dias anteriores</span></div>`;
+  $('#kpis').innerHTML = `<div class="kpi"><b>${TOTAL - tot}</b><span>no claviculário</span></div><div class="kpi"><b>${tot}</b><span>em uso</span></div><div class="kpi${lt ? ' late' : ''}"><b>${lt}</b><span>de dias anteriores</span></div>`;
   const bd = $('#navBadge'); bd.textContent = tot; bd.hidden = !tot;
 }
 document.querySelector('#v-quadro').addEventListener('click', e => { const b = e.target.closest('.tag'); if (b) openKey(b.dataset.s, +b.dataset.n); });
@@ -507,7 +511,7 @@ function buildPDF(JsPDF) {
   doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(`Vestiários do centro cirúrgico - ${br(today())} às ${pad(now.getHours())}:${pad(now.getMinutes())}`, L, 58);
   let y = 110;
   const mv = movesToday(), late = open.filter(isLate).length;
-  const kp = [['No claviculário', 120 - open.length, 0], ['Não devolvidas', open.length, 1], ['De dias anteriores', late, 1]];
+  const kp = [['No claviculário', TOTAL - open.length, 0], ['Não devolvidas', open.length, 1], ['De dias anteriores', late, 1]];
   if (mv) kp.push(['Entregues hoje', mv.entregues, 0], ['Devolvidas hoje', mv.devolvidas, 0]);
   const bw = (R - L - (kp.length - 1) * 8) / kp.length;
   kp.forEach(([t, v, warnc], i) => {
