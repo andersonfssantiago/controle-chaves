@@ -128,6 +128,10 @@ textarea{font-family:var(--f-body);width:100%;border:1px solid var(--line);borde
 a.btn{display:flex;align-items:center;justify-content:center;text-decoration:none}
 .nl{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.nl:last-child{border-bottom:0}.nl span{flex:1;font-weight:600}
 .alertbar{background:var(--danger);color:#fff;border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-weight:600;font-size:14px}.alertbar span{flex:1;min-width:180px}.alertbar button{background:#fff;color:var(--danger);border:0;min-height:40px}
+.seg button[aria-pressed=true]:not([data-s]){background:var(--accent);color:#fff}
+.pkpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:8px;margin:14px 0}
+.pkpis div{background:var(--surface-2);border-radius:10px;padding:8px 10px}.pkpis b{display:block;font-family:var(--f-display);font-size:20px}.pkpis span{font-size:12px;color:var(--muted)}
+.ptab{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0 14px}.ptab th,.ptab td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}.ptab th{font-size:12px;color:var(--muted)}.ptab td.r,.ptab th.r{text-align:right}
 .warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 </style>
 </head>
@@ -181,6 +185,23 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
         <button class="btn pri" id="sendNow" type="button">Enviar relatório agora</button>
         <button class="btn" id="dlRep" type="button">Baixar planilha (Excel)</button>
       </div>
+    </div>
+    <div class="card" id="perCard">
+      <div class="card-h"><h2>Relatório por período</h2></div>
+      <div class="seg" role="group" aria-label="Tipo de período" id="perSeg" style="margin-bottom:12px">
+        <button type="button" data-p="semana" aria-pressed="true" style="flex:1">Semana</button>
+        <button type="button" data-p="mes" aria-pressed="false" style="flex:1">Mês</button>
+        <button type="button" data-p="livre" aria-pressed="false" style="flex:1">Período</button>
+      </div>
+      <div class="row">
+        <div id="perW"><label for="pw1">Qualquer dia da semana</label><input id="pw1" type="date"></div>
+        <div id="perM" hidden><label for="pm1">Mês</label><input id="pm1" type="month"></div>
+        <div id="perA" hidden><label for="pa1">De</label><input id="pa1" type="date"></div>
+        <div id="perB" hidden><label for="pb1">Até</label><input id="pb1" type="date"></div>
+      </div>
+      <p class="small muted" id="perRange" style="margin:10px 0 12px"></p>
+      <div class="btns"><button class="btn pri" id="perGo" type="button">Ver relatório</button></div>
+      <div id="perOut"></div>
     </div>
     <div class="card"><div class="card-h"><h2 style="color:var(--f)">Feminino</h2><span class="pill late" id="pFc"></span></div><div id="pF"></div></div>
     <div class="card"><div class="card-h"><h2 style="color:var(--m)">Masculino</h2><span class="pill late" id="pMc"></span></div><div id="pM"></div></div>
@@ -297,8 +318,8 @@ addEventListener('hashchange', route);
 $('#qd').value = today(); $('#hd').value = today();
 
 /* ============ entrega rápida ============ */
-document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => {
-  sexo = b.dataset.s; document.querySelectorAll('.seg button').forEach(x => x.setAttribute('aria-pressed', x === b));
+document.querySelectorAll('#quick .seg button').forEach(b => b.addEventListener('click', () => {
+  sexo = b.dataset.s; document.querySelectorAll('#quick .seg button').forEach(x => x.setAttribute('aria-pressed', x === b));
   const [a, z] = RANGE[sexo]; $('#qnl').textContent = `Nº da chave (${a} a ${z})`; $('#qn').min = a; $('#qn').max = z;
 }));
 function say(t, ok) { const m = $('#qmsg'); m.textContent = t; m.className = 'msg ' + (ok ? 'good' : 'err'); }
@@ -615,9 +636,9 @@ function buildPDF(JsPDF) {
 const pdfName = () => `relatorio-chaves-${today()}.pdf`;
 const waDigits = v => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
 async function pdfBlob() { const JsPDF = await loadJsPDF(); return buildPDF(JsPDF).output('blob'); }
-async function savePDF(blob) {
-  if (dl) { await dl.save({filename: pdfName(), data: blob}); return; }
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = pdfName(); document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+async function savePDF(blob, name = pdfName()) {
+  if (dl) { await dl.save({filename: name, data: blob}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
 function sendSheet(auto) {
   const s = ST(), host = $('#sheetHost');
@@ -650,6 +671,116 @@ function sendSheet(auto) {
   const sk = sh.querySelector('#sSkip'); if (sk) sk.onclick = () => { markSent(); closeSheet(); toast('Marcado como enviado'); };
 }
 $('#sendNow').addEventListener('click', () => sendSheet(false));
+
+/* ============ relatório por período ============ */
+let perType = 'semana', per = null;
+const addD = (iso, n) => { const d = new Date(iso + 'T12:00'); d.setDate(d.getDate() + n); return isoOf(d); };
+const dayIso = ts => isoOf(new Date(ts));
+const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+function perRange() {
+  if (perType === 'semana') { const d = $('#pw1').value || today(), wd = (new Date(d + 'T12:00').getDay() + 6) % 7, a = addD(d, -wd); return {a, b: addD(a, 6), titulo: `Semana de ${br(a).slice(0, 5)} a ${br(addD(a, 6))}`}; }
+  if (perType === 'mes') { const m = $('#pm1').value || today().slice(0, 7), [y, mm] = m.split('-').map(Number), last = new Date(y, mm, 0).getDate(); return {a: `${m}-01`, b: `${m}-${pad(last)}`, titulo: `Mês de ${MES[mm - 1]} de ${y}`}; }
+  let a = $('#pa1').value || today(), b = $('#pb1').value || today(); if (b < a) [a, b] = [b, a];
+  return {a, b, titulo: `Período de ${br(a)} a ${br(b)}`};
+}
+function showRange() { const r = perRange(); $('#perRange').textContent = `${br(r.a)} a ${br(r.b)}`; }
+$('#pw1').value = today(); $('#pm1').value = today().slice(0, 7); $('#pa1').value = addD(today(), -6); $('#pb1').value = today();
+$('#perSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-p]'); if (!b) return; perType = b.dataset.p;
+  $('#perSeg').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+  $('#perW').hidden = perType !== 'semana'; $('#perM').hidden = perType !== 'mes'; $('#perA').hidden = $('#perB').hidden = perType !== 'livre';
+  showRange(); $('#perOut').innerHTML = '';
+});
+['#pw1', '#pm1', '#pa1', '#pb1'].forEach(x => $(x).addEventListener('input', () => { showRange(); $('#perOut').innerHTML = ''; }));
+showRange();
+async function loansBetween(a, b) {
+  if (mode === 'db') { const sn = await db.collection('loans').where('data', '>=', a).where('data', '<=', b).get(); return sn.docs.map(x => ({id: x.id, ...x.data()})); }
+  return Object.entries(local.loans).map(([id, r]) => ({id, ...r})).filter(r => r.data >= a && r.data <= b);
+}
+function perStats(rows, r) {
+  const ret = x => x.devolvido && x.devolvidoEm ? dayIso(x.devolvidoEm) : null;
+  const late = rows.filter(x => !x.devolvido || ret(x) > x.data);
+  const dias = [];
+  for (let d = r.a; d <= r.b; d = addD(d, 1)) { const l = rows.filter(x => x.data === d); dias.push({d, F: l.filter(x => x.sexo === 'F').length, M: l.filter(x => x.sexo === 'M').length, atr: l.filter(x => late.includes(x)).length}); }
+  const pess = {}; for (const x of late) { const k = x.nome.trim(); pess[k] = (pess[k] || 0) + 1; }
+  return {
+    total: rows.length, F: rows.filter(x => x.sexo === 'F').length, M: rows.filter(x => x.sexo === 'M').length,
+    mesmoDia: rows.filter(x => ret(x) === x.data).length, atrasos: late.length, aberto: rows.filter(x => !x.devolvido).length,
+    urna: rows.filter(x => x.devolvido && x.viaUrna).length, dias,
+    lista: late.sort((x, y) => x.data.localeCompare(y.data) || x.sexo.localeCompare(y.sexo) || x.num - y.num).map(x => ({...x, volta: ret(x), dd: daysBetweenIso(x.data, ret(x) || today())})),
+    top: Object.entries(pess).filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]).slice(0, 5),
+  };
+}
+const daysBetweenIso = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+$('#perGo').addEventListener('click', async () => {
+  const r = perRange(), out = $('#perOut'); out.innerHTML = '<p class="empty">Carregando…</p>';
+  let rows; try { rows = await loansBetween(r.a, r.b); } catch (e) { out.innerHTML = '<p class="empty">Não foi possível carregar os registros.</p>'; return; }
+  per = {r, st: perStats(rows, r)}; const st = per.st;
+  const k = [['Entregas', st.total], ['Feminino', st.F], ['Masculino', st.M], ['Devolvidas no mesmo dia', st.mesmoDia], ['Não devolvidas no dia', st.atrasos], ['Ainda em aberto', st.aberto], ['Devolvidas pela urna', st.urna]];
+  const diasCom = st.dias.filter(d => d.F + d.M);
+  out.innerHTML = `<div class="pkpis">${k.map(([t, v]) => `<div><b>${v}</b><span>${t}</span></div>`).join('')}</div>
+    ${diasCom.length ? `<h2 style="font-size:15px">Entregas por dia</h2><table class="ptab"><thead><tr><th>Dia</th><th class="r">F</th><th class="r">M</th><th class="r">Não devolvidas no dia</th></tr></thead><tbody>${diasCom.map(d => `<tr><td>${br(d.d).slice(0, 5)}</td><td class="r">${d.F}</td><td class="r">${d.M}</td><td class="r">${d.atr || ''}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Nenhuma entrega registrada neste período.</p>'}
+    ${st.lista.length ? `<h2 style="font-size:15px">Chaves não devolvidas no dia</h2><table class="ptab"><thead><tr><th>Chave</th><th>Nome</th><th>Retirada</th><th>Devolução</th></tr></thead><tbody>${st.lista.map(x => `<tr><td>${x.sexo} ${pad(x.num)}</td><td>${esc(x.nome)}</td><td>${br(x.data).slice(0, 5)}</td><td>${x.volta ? `${br(x.volta).slice(0, 5)}${x.viaUrna ? ' (urna)' : ''}` : '<b style="color:var(--danger)">em aberto</b>'}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${st.top.length ? `<h2 style="font-size:15px">Quem mais atrasou a devolução</h2><table class="ptab"><tbody>${st.top.map(([n, c]) => `<tr><td>${esc(n)}</td><td class="r">${c} vezes</td></tr>`).join('')}</tbody></table>` : ''}
+    <div class="btns"><button class="btn pri" type="button" id="perSend">Enviar PDF do período</button><button class="btn" type="button" id="perCopy">Copiar texto</button></div>`;
+  $('#perSend').onclick = perShare; $('#perCopy').onclick = async () => { try { await navigator.clipboard.writeText(perText()); toast('Texto copiado'); } catch (e) { toast('Não foi possível copiar neste aparelho.'); } };
+});
+function perText() {
+  const {r, st} = per;
+  let t = `RELATÓRIO DE CHAVES – ${r.titulo.toUpperCase()}\n\nEntregas: ${st.total} (F ${st.F}, M ${st.M})\nDevolvidas no mesmo dia: ${st.mesmoDia}\nNão devolvidas no dia: ${st.atrasos}\nAinda em aberto: ${st.aberto}\nDevolvidas pela urna: ${st.urna}\n`;
+  if (st.lista.length) t += '\nNÃO DEVOLVIDAS NO DIA\n' + st.lista.map(x => `${x.sexo} ${pad(x.num)} – ${x.nome} – retirada ${br(x.data).slice(0, 5)} – ${x.volta ? 'devolvida ' + br(x.volta).slice(0, 5) : 'em aberto'}`).join('\n') + '\n';
+  if (st.top.length) t += '\nQUEM MAIS ATRASOU\n' + st.top.map(([n, c]) => `${n}: ${c} vezes`).join('\n') + '\n';
+  return t;
+}
+function buildPerPDF(JsPDF) {
+  const {r, st} = per, doc = new JsPDF({unit: 'pt', format: 'a4'}), L = 40, R = 555, now = new Date();
+  const navy = [16, 42, 67], teal = [14, 124, 134], red = [192, 53, 43], grey = [91, 107, 127];
+  doc.setFillColor(...navy); doc.rect(0, 0, 595, 78, 'F');
+  doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('Controle de Chaves - ' + r.titulo, L, 38);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(`Vestiários do centro cirúrgico - gerado em ${br(today())} às ${pad(now.getHours())}:${pad(now.getMinutes())}`, L, 58);
+  let y = 110;
+  const kp = [['Entregas', st.total, 0], ['Mesmo dia', st.mesmoDia, 0], ['Não devolvidas no dia', st.atrasos, 1], ['Ainda em aberto', st.aberto, 1], ['Pela urna', st.urna, 0]];
+  const bw = (R - L - 4 * 8) / 5;
+  kp.forEach(([t, v, w], i) => { const x = L + i * (bw + 8);
+    doc.setDrawColor(220, 227, 235); doc.setFillColor(246, 248, 251); doc.roundedRect(x, y - 22, bw, 50, 6, 6, 'FD');
+    doc.setTextColor(...(w && v ? red : navy)); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text(String(v), x + 10, y + 2);
+    doc.setTextColor(...grey); doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.text(t, x + 10, y + 18); });
+  y += 50; doc.setTextColor(...grey); doc.setFontSize(9.5); doc.text(`Feminino: ${st.F} entregas - Masculino: ${st.M} entregas`, L, y); y += 26;
+  const table = (titulo, cols, heads, rows, color) => {
+    if (!rows.length) return;
+    if (y > 730) { doc.addPage(); y = 50; }
+    doc.setTextColor(...navy); doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.text(titulo, L, y); y += 10;
+    doc.setFillColor(...(color || teal)); doc.rect(L, y, R - L, 20, 'F'); doc.setTextColor(255); doc.setFontSize(9.5);
+    heads.forEach((h, i) => doc.text(h, cols[i] + 6, y + 13)); y += 20;
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
+    rows.forEach((row, i) => {
+      if (y > 790) { doc.addPage(); y = 50; }
+      if (i % 2) { doc.setFillColor(246, 248, 251); doc.rect(L, y, R - L, 18, 'F'); }
+      row.forEach((c, j) => { doc.setTextColor(...(c && c.red ? red : navy)); doc.text(doc.splitTextToSize(String(c && c.t !== undefined ? c.t : c), (cols[j + 1] || R) - cols[j] - 10)[0], cols[j] + 6, y + 13); });
+      y += 18;
+    });
+    y += 22;
+  };
+  table('Entregas por dia', [L, L + 150, L + 250, L + 350], ['Dia', 'Feminino', 'Masculino', 'Não devolvidas no dia'], st.dias.filter(d => d.F + d.M).map(d => [br(d.d), d.F, d.M, d.atr ? {t: d.atr, red: 1} : '']));
+  table('Chaves não devolvidas no dia', [L, L + 60, L + 300, L + 390], ['Chave', 'Nome', 'Retirada', 'Devolução'], st.lista.map(x => [`${x.sexo} ${pad(x.num)}`, x.nome, br(x.data), x.volta ? br(x.volta) + (x.viaUrna ? ' (urna)' : '') + ` - ${x.dd} dia${x.dd > 1 ? 's' : ''}` : {t: 'em aberto', red: 1}]), red);
+  table('Quem mais atrasou a devolução', [L, L + 380], ['Nome', 'Vezes'], st.top.map(([n, c]) => [n, c]), grey);
+  if (!st.total) { doc.setTextColor(...grey); doc.setFontSize(11); doc.text('Nenhuma entrega registrada neste período.', L, y); }
+  doc.setTextColor(...grey); doc.setFontSize(8.5); doc.text('Gerado pelo app Controle de Chaves', L, 820);
+  return doc;
+}
+async function perShare() {
+  const name = `relatorio-chaves-${per.r.a}_a_${per.r.b}.pdf`, b = $('#perSend');
+  let canFiles = false;
+  try { canFiles = !window.claude && !!navigator.canShare && navigator.canShare({files: [new File(['x'], 'a.pdf', {type: 'application/pdf'})]}); } catch (e) {}
+  b.disabled = true; b.textContent = 'Gerando PDF…';
+  try {
+    const blob = buildPerPDF(await loadJsPDF()).output('blob');
+    if (canFiles) await navigator.share({files: [new File([blob], name, {type: 'application/pdf'})], title: 'Relatório de chaves - ' + per.r.titulo});
+    else await savePDF(blob, name);
+    toast(canFiles ? 'Relatório enviado' : 'PDF gerado');
+  } catch (e) { toast(e && (e.name === 'AbortError' || e.code === 'declined') ? 'Envio cancelado' : 'Não consegui gerar o PDF. Confira a internet.'); }
+  b.disabled = false; b.textContent = 'Enviar PDF do período';
+}
 // A partir do horário marcado, enquanto o relatório de hoje não for enviado, o app abre o envio sozinho.
 let snoozeUntil = 0;
 function checkAuto() {
