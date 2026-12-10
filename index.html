@@ -133,6 +133,15 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 .pkpis div{background:var(--surface-2);border-radius:10px;padding:8px 10px}.pkpis b{display:block;font-family:var(--f-display);font-size:20px}.pkpis span{font-size:12px;color:var(--muted)}
 .ptab{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0 14px}.ptab th,.ptab td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}.ptab th{font-size:12px;color:var(--muted)}.ptab td.r,.ptab th.r{text-align:right}
 .respbar{display:flex;align-items:center;gap:10px;background:var(--accent-soft);color:var(--ink);border-radius:12px;padding:10px 12px;margin-bottom:14px;font-size:14px}.respbar span{flex:1}.respbar b{color:var(--accent)}
+.selhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.selmode .tag:not(.off){outline:2px dashed transparent}
+.tag.sel{outline:3px solid var(--accent)!important;outline-offset:2px}
+.tag.sel::after{content:"✓";position:absolute;top:2px;right:4px;font-size:12px;color:var(--accent);background:var(--surface);border-radius:50%;width:16px;height:16px;line-height:16px;text-align:center}
+.selact{position:fixed;left:0;right:0;bottom:calc(var(--nav-h) + env(safe-area-inset-bottom,0px));z-index:25;background:var(--brand);color:#fff;padding:10px max(16px,env(safe-area-inset-left,0px))}
+.selact .in{max-width:760px;margin:0 auto;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.selact span{flex:1;font-weight:600;font-size:14px;min-width:120px}
+.selact .btn{min-height:42px}
+body.selmode main{padding-bottom:calc(var(--nav-h) + 150px + env(safe-area-inset-bottom,0px))}body.selmode .toast{bottom:calc(var(--nav-h) + 130px + env(safe-area-inset-bottom,0px))}
+.mrow{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px;align-items:center}
 .warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 </style>
 </head>
@@ -166,6 +175,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
     </form>
 
     <div class="kpis" id="kpis"></div>
+    <div class="selhead"><button type="button" class="btn" id="selToggle">Selecionar várias chaves</button><span class="small muted" id="selHint"></span></div>
 
     <div class="card bF"><div class="bh"><h2>Feminino</h2><span class="small muted" id="cF"></span></div><div class="grid" id="gF"></div></div>
     <div class="card bM"><div class="bh"><h2>Masculino</h2><span class="small muted" id="cM"></span></div><div class="grid" id="gM"></div></div>
@@ -238,6 +248,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 </div></nav>
 
 <div id="sheetHost"></div>
+<div class="selact" id="selAct" hidden><div class="in"><span id="selCount"></span><button type="button" class="btn pri" id="selGive" style="width:auto">Entregar</button><button type="button" class="btn okb" id="selBack">Devolvido OK</button><button type="button" class="btn" id="selClear" style="color:var(--ink)">Cancelar</button></div></div>
 <div class="toast" id="toast" hidden></div>
 
 <script>
@@ -351,7 +362,7 @@ function renderBoards() {
       if (x) off++;
       const cls = r ? (isLate(r) ? 'tag out late' : 'tag out') : x ? 'tag off' : 'tag';
       const t = r ? `Chave ${s} ${pad(n)}: com ${r.nome} desde ${br(r.data)}` : x ? `Armário ${s} ${pad(n)}: inutilizado (${x.motivo})` : `Chave ${s} ${pad(n)}: disponível`;
-      h += `<button type="button" class="${cls}" data-s="${s}" data-n="${n}" aria-label="${esc(t)}">${pad(n)}${r ? `<span class="who">${esc(r.nome.split(' ')[0])}</span>` : x ? '<span class="who">inutil.</span>' : ''}</button>`;
+      h += `<button type="button" class="${cls}${selected.has(s + "-" + n) ? " sel" : ""}" data-s="${s}" data-n="${n}" aria-label="${esc(t)}">${pad(n)}${r ? `<span class="who">${esc(r.nome.split(' ')[0])}</span>` : x ? '<span class="who">inutil.</span>' : ''}</button>`;
     }
     $('#g' + s).innerHTML = h;
     $('#c' + s).textContent = `${RANGE[s][1] - RANGE[s][0] + 1 - used - off} no quadro · ${used} em uso${late ? ` · ${late} atrasada${late > 1 ? 's' : ''}` : ''}${off ? ` · ${off} inutilizado${off > 1 ? 's' : ''}` : ''}`;
@@ -362,7 +373,67 @@ function renderBoards() {
   if (nOff) $('#kpis').insertAdjacentHTML('beforeend', `<div class="kpi"><b>${nOff}</b><span>inutilizados</span></div>`);
   const bd = $('#navBadge'); bd.textContent = tot; bd.hidden = !tot;
 }
-document.querySelector('#v-quadro').addEventListener('click', e => { const b = e.target.closest('.tag'); if (b) openKey(b.dataset.s, +b.dataset.n); });
+document.querySelector('#v-quadro').addEventListener('click', e => {
+  const b = e.target.closest('.tag'); if (!b) return;
+  const s = b.dataset.s, n = +b.dataset.n;
+  if (!selMode) return openKey(s, n);
+  if (!openOf(s, n) && offOf(s, n)) { toast('Armário inutilizado: libere antes de usar'); return; }
+  const k = s + '-' + n; selected.has(k) ? selected.delete(k) : selected.add(k); renderBoards(); renderSel();
+});
+/* ============ seleção de várias chaves ============ */
+let selMode = false; const selected = new Set();
+const selItems = () => [...selected].map(k => { const [s, n] = k.split('-'); return {s, n: +n, r: openOf(s, +n)}; }).sort((a, b) => a.s.localeCompare(b.s) || a.n - b.n);
+function renderSel() {
+  for (const k of [...selected]) { const [s, n] = k.split('-'); if (!openOf(s, +n) && offOf(s, +n)) selected.delete(k); }
+  document.body.classList.toggle('selmode', selMode);
+  $('#selToggle').textContent = selMode ? 'Sair da seleção' : 'Selecionar várias chaves';
+  $('#selHint').textContent = selMode ? 'Toque nas chaves para marcar.' : '';
+  const it = selItems(), livres = it.filter(x => !x.r), uso = it.filter(x => x.r);
+  $('#selAct').hidden = !selMode || location.hash.slice(1) !== '' && location.hash.slice(1) !== 'quadro';
+  $('#selCount').textContent = it.length ? `${it.length} selecionada${it.length > 1 ? 's' : ''}` : 'Nenhuma selecionada';
+  $('#selGive').hidden = !livres.length; $('#selGive').textContent = `Entregar ${livres.length}`;
+  $('#selBack').hidden = !uso.length; $('#selBack').textContent = `Devolvido OK (${uso.length})`;
+}
+function endSel() { selMode = false; selected.clear(); renderBoards(); renderSel(); }
+$('#selToggle').onclick = () => { selMode ? endSel() : (selMode = true, renderSel()); };
+$('#selClear').onclick = endSel;
+addEventListener('hashchange', renderSel);
+$('#selGive').onclick = () => {
+  const it = selItems().filter(x => !x.r), host = $('#sheetHost');
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>Entregar ${it.length} chave${it.length > 1 ? 's' : ''}</h2><button class="btn mini" data-x>Fechar</button></div>
+    <div><label for="mAll">Mesmo nome para todas (opcional)</label><div style="display:flex;gap:8px"><input id="mAll" maxlength="80" autocapitalize="words"><button type="button" class="btn" id="mFill">Aplicar</button></div></div>
+    ${it.map((x, i) => `<div class="mrow"><div class="num ${x.s}">${pad(x.n)}</div><div><label for="mn${i}">${SX[x.s]} ${pad(x.n)}: nome de quem leva</label><input id="mn${i}" maxlength="80" autocapitalize="words"></div></div>`).join('')}
+    <div><label for="mD">Data</label><input id="mD" type="date" value="${today()}"></div>
+    <p class="msg err" id="mMsg"></p>
+    <button type="button" class="btn pri" id="mGo">Entregar ${it.length} chave${it.length > 1 ? 's' : ''}</button></div></div>`;
+  const sh = host.firstElementChild;
+  sh.addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  sh.querySelector('#mFill').onclick = () => { const v = sh.querySelector('#mAll').value.trim(); it.forEach((_, i) => sh.querySelector('#mn' + i).value = v); };
+  sh.querySelector('#mGo').onclick = async () => {
+    const names = it.map((_, i) => sh.querySelector('#mn' + i).value.trim());
+    const miss = names.findIndex(v => !v); if (miss >= 0) { sh.querySelector('#mMsg').textContent = 'Preencha o nome de todas as chaves.'; sh.querySelector('#mn' + miss).focus(); return; }
+    const d = sh.querySelector('#mD').value || today();
+    try { for (let i = 0; i < it.length; i++) if (!openOf(it[i].s, it[i].n)) await addLoan(it[i].s, it[i].n, names[i], d); closeSheet(); toast(`${it.length} chave${it.length > 1 ? 's' : ''} entregue${it.length > 1 ? 's' : ''}`); endSel(); }
+    catch (e) { sh.querySelector('#mMsg').textContent = 'Não foi possível salvar. Tente de novo.'; }
+  };
+  sh.querySelector('#mn0').focus();
+};
+$('#selBack').onclick = () => {
+  const it = selItems().filter(x => x.r), host = $('#sheetHost');
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>Receber ${it.length} chave${it.length > 1 ? 's' : ''}</h2><button class="btn mini" data-x>Fechar</button></div>
+    ${it.map(x => `<div class="item" style="padding:6px 0"><div class="num ${x.s}">${pad(x.n)}</div><div class="tx"><b>${esc(x.r.nome)}</b><span class="small muted">${SX[x.s]} · retirada ${br(x.r.data)}</span></div></div>`).join('')}
+    <label class="chk"><input type="checkbox" id="mUrna"> Devolvidas pela urna</label>
+    <button type="button" class="btn okb" id="mOk">Devolvido OK em todas</button></div></div>`;
+  const sh = host.firstElementChild;
+  sh.addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  sh.querySelector('#mOk').onclick = async () => {
+    const urna = sh.querySelector('#mUrna').checked;
+    try { for (const x of it) await patch(x.r.id, {devolvido: true, devolvidoEm: Date.now(), viaUrna: urna}); closeSheet(); toast(`${it.length} chave${it.length > 1 ? 's' : ''} recebida${it.length > 1 ? 's' : ''}`); endSel(); }
+    catch (e) { toast('Não foi possível salvar. Tente de novo.'); }
+  };
+};
 
 /* ============ folha da chave ============ */
 function closeSheet() { $('#sheetHost').innerHTML = ''; }
