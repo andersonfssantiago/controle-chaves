@@ -132,6 +132,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 .pkpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,120px),1fr));gap:8px;margin:14px 0}
 .pkpis div{background:var(--surface-2);border-radius:10px;padding:8px 10px}.pkpis b{display:block;font-family:var(--f-display);font-size:20px}.pkpis span{font-size:12px;color:var(--muted)}
 .ptab{width:100%;border-collapse:collapse;font-size:13.5px;margin:6px 0 14px}.ptab th,.ptab td{text-align:left;padding:7px 6px;border-bottom:1px solid var(--line)}.ptab th{font-size:12px;color:var(--muted)}.ptab td.r,.ptab th.r{text-align:right}
+.respbar{display:flex;align-items:center;gap:10px;background:var(--accent-soft);color:var(--ink);border-radius:12px;padding:10px 12px;margin-bottom:14px;font-size:14px}.respbar span{flex:1}.respbar b{color:var(--accent)}
 .warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 </style>
 </head>
@@ -143,6 +144,7 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 </div></header>
 
 <main class="wrap">
+  <div class="respbar" id="respBar" hidden></div>
   <div class="warn" id="warn" hidden></div>
   <div class="alertbar" id="alertBar" hidden></div>
 
@@ -278,12 +280,14 @@ function fromLocal() {
 function setOpen(list) { open = list.filter(r => !r.devolvido).sort((a, b) => a.sexo.localeCompare(b.sexo) || a.num - b.num); renderAll(); }
 
 async function addLoan(s, n, nome, data) {
-  const r = {sexo: s, num: n, nome: nome.trim(), data, entregueEm: Date.now(), devolvido: false, devolvidoEm: null, viaUrna: false};
+  const r = {sexo: s, num: n, nome: nome.trim(), data, entregueEm: Date.now(), devolvido: false, devolvidoEm: null, viaUrna: false, entreguePor: curResp()};
   const id = Date.now().toString(36) + '-' + s + pad(n);
   if (mode === 'db') await db.collection('loans').doc(id).set(r);
   else { local.loans[id] = r; saveLocal(); fromLocal(); }
 }
 async function patch(id, ch) {
+  if (ch.devolvido === true) ch = {...ch, recebidoPor: curResp()};
+  if (ch.devolvido === false) ch = {...ch, recebidoPor: null};
   if (mode === 'db') await db.collection('loans').doc(id).update(ch);
   else { Object.assign(local.loans[id], ch); saveLocal(); fromLocal(); }
 }
@@ -384,7 +388,7 @@ function openKey(s, n) {
   if (x) return offSheet(s, n, x);
   const head = `<div class="card-h" style="margin:0"><h2 style="color:var(--${s.toLowerCase()})">Chave ${SX[s]} ${pad(n)}</h2><button class="btn mini" data-x>Fechar</button></div>`;
   host.innerHTML = `<div class="sheet-bg" data-x><div class="sheet" role="dialog" aria-modal="true">${head}${r ? `
-      <div>Com <b>${esc(r.nome)}</b><br><span class="small muted">Retirada em ${br(r.data)}</span> ${isLate(r) ? '<span class="pill late">não devolvida no dia</span>' : ''}</div>
+      <div>Com <b>${esc(r.nome)}</b><br><span class="small muted">Retirada em ${br(r.data)}${r.entreguePor ? ' · entregue por ' + esc(r.entreguePor) : ''}</span> ${isLate(r) ? '<span class="pill late">não devolvida no dia</span>' : ''}</div>
       <label class="chk"><input type="checkbox" id="durna"> Devolvida pela urna</label>
       <button class="btn okb" type="button" id="dok">Devolvido OK</button>` : `
       <div><label for="dn">Nome de quem leva</label><input id="dn" maxlength="80" autocapitalize="words"></div>
@@ -420,7 +424,7 @@ function renderPend() {
     const l = open.filter(r => r.sexo === s);
     $('#p' + s + 'c').textContent = l.length + ' faltando'; $('#p' + s + 'c').className = 'pill ' + (l.length ? 'late' : 'ok');
     $('#p' + s).innerHTML = l.length ? l.map(r => `<div class="item"><div class="num ${s}">${pad(r.num)}</div>
-      <div class="tx"><b>${esc(r.nome)}</b><span class="small muted">Retirada ${br(r.data)}</span> ${isLate(r) ? `<span class="pill late">${days(r)} dia${days(r) > 1 ? 's' : ''}</span>` : '<span class="pill today">hoje</span>'}</div>
+      <div class="tx"><b>${esc(r.nome)}</b><span class="small muted">Retirada ${br(r.data)}${r.entreguePor ? ' · entregue por ' + esc(r.entreguePor) : ''}</span> ${isLate(r) ? `<span class="pill late">${days(r)} dia${days(r) > 1 ? 's' : ''}</span>` : '<span class="pill today">hoje</span>'}</div>
       <button class="btn okb mini" data-ok="${esc(r.id)}">Devolvido OK</button></div>`).join('')
       : `<p class="empty">Todas as chaves ${s === 'F' ? 'femininas' : 'masculinas'} estão no claviculário.</p>`;
   }
@@ -433,11 +437,11 @@ $('#v-pendencias').addEventListener('click', async e => {
 });
 function repText() {
   const d = new Date();
-  let t = `CHAVES NÃO DEVOLVIDAS – ${br(today())} às ${pad(d.getHours())}:${pad(d.getMinutes())}\n`;
+  let t = `CHAVES NÃO DEVOLVIDAS – ${br(today())} às ${pad(d.getHours())}:${pad(d.getMinutes())}\n${curResp() ? `Responsável pelo plantão: ${curResp()}\n` : ''}`;
   for (const s of ['F', 'M']) {
     const l = open.filter(r => r.sexo === s);
     t += `\n${SX[s].toUpperCase()} (${l.length})\n`;
-    t += l.length ? l.map(r => `Chave ${pad(r.num)} – ${r.nome} (retirada ${br(r.data)})`).join('\n') : 'Nenhuma pendência';
+    t += l.length ? l.map(r => `Chave ${pad(r.num)} – ${r.nome} (retirada ${br(r.data)}${r.entreguePor ? ', entregue por ' + r.entreguePor : ''})`).join('\n') : 'Nenhuma pendência';
     t += '\n';
   }
   const off = offList();
@@ -533,7 +537,7 @@ function cfgSheet(first) {
       try { s.pw = await hashPw(a); } catch (e) { return msg('Este aparelho não conseguiu guardar a senha.'); }
     }
     s.numbers = nums; s.hora = sh.querySelector('#cHora').value || '18:30';
-    saveLocal(); renderSent(); closeSheet(); toast(first ? 'App configurado' : 'Ajustes salvos');
+    saveLocal(); renderSent(); closeSheet(); toast(first ? 'App configurado' : 'Ajustes salvos'); if (first) setTimeout(() => checkAuto(true), 400);
   };
 }
 function askPw(then) {
@@ -577,7 +581,7 @@ function buildPDF(JsPDF) {
   const navy = [16, 42, 67], teal = [14, 124, 134], red = [192, 53, 43], grey = [91, 107, 127];
   doc.setFillColor(...navy); doc.rect(0, 0, 595, 78, 'F');
   doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(18); doc.text('Controle de Chaves - Resumo do dia', L, 38);
-  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(`Vestiários do centro cirúrgico - ${br(today())} às ${pad(now.getHours())}:${pad(now.getMinutes())}`, L, 58);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text(`Vestiários do centro cirúrgico - ${br(today())} às ${pad(now.getHours())}:${pad(now.getMinutes())}${curResp() ? ' - Responsável: ' + curResp() : ''}`, L, 58);
   let y = 110;
   const mv = movesToday(), late = open.filter(isLate).length;
   const offL = offList();
@@ -597,7 +601,7 @@ function buildPDF(JsPDF) {
     doc.setTextColor(...(s === 'F' ? [163, 36, 90] : [29, 90, 166])); doc.setFont('helvetica', 'bold'); doc.setFontSize(13);
     doc.text(`${SX[s]} - ${l.length} chave${l.length === 1 ? '' : 's'} faltando`, L, y); y += 12;
     if (!l.length) { doc.setTextColor(...grey); doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5); doc.text('Todas as chaves estão no claviculário.', L, y + 8); y += 34; continue; }
-    const cols = [L, L + 60, L + 330, L + 430], heads = ['Chave', 'Última pessoa que pegou', 'Retirada em', 'Dias em aberto'];
+    const cols = [L, L + 48, L + 228, L + 350, L + 440], heads = ['Chave', 'Última pessoa que pegou', 'Entregue por', 'Retirada em', 'Dias em aberto'];
     doc.setFillColor(...teal); doc.rect(L, y, R - L, 20, 'F'); doc.setTextColor(255); doc.setFontSize(9.5);
     heads.forEach((t, i) => doc.text(t, cols[i] + 6, y + 13)); y += 20;
     doc.setFont('helvetica', 'normal'); doc.setFontSize(10.5);
@@ -606,9 +610,10 @@ function buildPDF(JsPDF) {
       if (i % 2) { doc.setFillColor(246, 248, 251); doc.rect(L, y, R - L, 20, 'F'); }
       doc.setTextColor(...navy);
       doc.text(pad(r.num), cols[0] + 6, y + 14);
-      doc.text(doc.splitTextToSize(r.nome, 260)[0], cols[1] + 6, y + 14);
-      doc.text(br(r.data), cols[2] + 6, y + 14);
-      const dd = days(r); doc.setTextColor(...(dd ? red : grey)); doc.text(dd ? `${dd} dia${dd > 1 ? 's' : ''}` : 'hoje', cols[3] + 6, y + 14);
+      doc.text(doc.splitTextToSize(r.nome, 170)[0], cols[1] + 6, y + 14);
+      doc.text(doc.splitTextToSize(r.entreguePor || '-', 112)[0], cols[2] + 6, y + 14);
+      doc.text(br(r.data), cols[3] + 6, y + 14);
+      const dd = days(r); doc.setTextColor(...(dd ? red : grey)); doc.text(dd ? `${dd} dia${dd > 1 ? 's' : ''}` : 'hoje', cols[4] + 6, y + 14);
       y += 20;
     });
     y += 26;
@@ -708,6 +713,7 @@ function perStats(rows, r) {
     mesmoDia: rows.filter(x => ret(x) === x.data).length, atrasos: late.length, aberto: rows.filter(x => !x.devolvido).length,
     urna: rows.filter(x => x.devolvido && x.viaUrna).length, dias,
     lista: late.sort((x, y) => x.data.localeCompare(y.data) || x.sexo.localeCompare(y.sexo) || x.num - y.num).map(x => ({...x, volta: ret(x), dd: daysBetweenIso(x.data, ret(x) || today())})),
+    porResp: (() => { const m = {}; for (const x of rows) { if (x.entreguePor) (m[x.entreguePor] = m[x.entreguePor] || {ent: 0, rec: 0}).ent++; if (x.devolvido && x.recebidoPor) (m[x.recebidoPor] = m[x.recebidoPor] || {ent: 0, rec: 0}).rec++; } return Object.entries(m).sort((a, b) => b[1].ent + b[1].rec - a[1].ent - a[1].rec); })(),
     top: Object.entries(pess).filter(([, n]) => n > 1).sort((x, y) => y[1] - x[1]).slice(0, 5),
   };
 }
@@ -721,6 +727,7 @@ $('#perGo').addEventListener('click', async () => {
   out.innerHTML = `<div class="pkpis">${k.map(([t, v]) => `<div><b>${v}</b><span>${t}</span></div>`).join('')}</div>
     ${diasCom.length ? `<h2 style="font-size:15px">Entregas por dia</h2><table class="ptab"><thead><tr><th>Dia</th><th class="r">F</th><th class="r">M</th><th class="r">Não devolvidas no dia</th></tr></thead><tbody>${diasCom.map(d => `<tr><td>${br(d.d).slice(0, 5)}</td><td class="r">${d.F}</td><td class="r">${d.M}</td><td class="r">${d.atr || ''}</td></tr>`).join('')}</tbody></table>` : '<p class="empty">Nenhuma entrega registrada neste período.</p>'}
     ${st.lista.length ? `<h2 style="font-size:15px">Chaves não devolvidas no dia</h2><table class="ptab"><thead><tr><th>Chave</th><th>Nome</th><th>Retirada</th><th>Devolução</th></tr></thead><tbody>${st.lista.map(x => `<tr><td>${x.sexo} ${pad(x.num)}</td><td>${esc(x.nome)}</td><td>${br(x.data).slice(0, 5)}</td><td>${x.volta ? `${br(x.volta).slice(0, 5)}${x.viaUrna ? ' (urna)' : ''}` : '<b style="color:var(--danger)">em aberto</b>'}</td></tr>`).join('')}</tbody></table>` : ''}
+    ${st.porResp.length ? `<h2 style="font-size:15px">Movimento por responsável do plantão</h2><table class="ptab"><thead><tr><th>Colaborador</th><th class="r">Entregas</th><th class="r">Recebimentos</th></tr></thead><tbody>${st.porResp.map(([n, v]) => `<tr><td>${esc(n)}</td><td class="r">${v.ent}</td><td class="r">${v.rec}</td></tr>`).join('')}</tbody></table>` : ''}
     ${st.top.length ? `<h2 style="font-size:15px">Quem mais atrasou a devolução</h2><table class="ptab"><tbody>${st.top.map(([n, c]) => `<tr><td>${esc(n)}</td><td class="r">${c} vezes</td></tr>`).join('')}</tbody></table>` : ''}
     <div class="btns"><button class="btn pri" type="button" id="perSend">Enviar PDF do período</button><button class="btn" type="button" id="perCopy">Copiar texto</button></div>`;
   $('#perSend').onclick = perShare; $('#perCopy').onclick = async () => { try { await navigator.clipboard.writeText(perText()); toast('Texto copiado'); } catch (e) { toast('Não foi possível copiar neste aparelho.'); } };
@@ -729,6 +736,7 @@ function perText() {
   const {r, st} = per;
   let t = `RELATÓRIO DE CHAVES – ${r.titulo.toUpperCase()}\n\nEntregas: ${st.total} (F ${st.F}, M ${st.M})\nDevolvidas no mesmo dia: ${st.mesmoDia}\nNão devolvidas no dia: ${st.atrasos}\nAinda em aberto: ${st.aberto}\nDevolvidas pela urna: ${st.urna}\n`;
   if (st.lista.length) t += '\nNÃO DEVOLVIDAS NO DIA\n' + st.lista.map(x => `${x.sexo} ${pad(x.num)} – ${x.nome} – retirada ${br(x.data).slice(0, 5)} – ${x.volta ? 'devolvida ' + br(x.volta).slice(0, 5) : 'em aberto'}`).join('\n') + '\n';
+  if (st.porResp.length) t += '\nPOR RESPONSÁVEL DO PLANTÃO\n' + st.porResp.map(([n, v]) => `${n}: ${v.ent} entregas, ${v.rec} recebimentos`).join('\n') + '\n';
   if (st.top.length) t += '\nQUEM MAIS ATRASOU\n' + st.top.map(([n, c]) => `${n}: ${c} vezes`).join('\n') + '\n';
   return t;
 }
@@ -762,7 +770,8 @@ function buildPerPDF(JsPDF) {
     y += 22;
   };
   table('Entregas por dia', [L, L + 150, L + 250, L + 350], ['Dia', 'Feminino', 'Masculino', 'Não devolvidas no dia'], st.dias.filter(d => d.F + d.M).map(d => [br(d.d), d.F, d.M, d.atr ? {t: d.atr, red: 1} : '']));
-  table('Chaves não devolvidas no dia', [L, L + 60, L + 300, L + 390], ['Chave', 'Nome', 'Retirada', 'Devolução'], st.lista.map(x => [`${x.sexo} ${pad(x.num)}`, x.nome, br(x.data), x.volta ? br(x.volta) + (x.viaUrna ? ' (urna)' : '') + ` - ${x.dd} dia${x.dd > 1 ? 's' : ''}` : {t: 'em aberto', red: 1}]), red);
+  table('Chaves não devolvidas no dia', [L, L + 42, L + 165, L + 225, L + 320, L + 420], ['Chave', 'Nome', 'Retirada', 'Entregue por', 'Devolução', 'Recebida por'], st.lista.map(x => [`${x.sexo} ${pad(x.num)}`, x.nome, br(x.data).slice(0, 5), x.entreguePor || '-', x.volta ? br(x.volta).slice(0, 5) + (x.viaUrna ? ' (urna)' : '') + ` - ${x.dd}d` : {t: 'em aberto', red: 1}, x.recebidoPor || '-']), red);
+  table('Movimento por responsável do plantão', [L, L + 260, L + 380], ['Colaborador', 'Entregas', 'Recebimentos'], st.porResp.map(([n, v]) => [n, v.ent, v.rec]));
   table('Quem mais atrasou a devolução', [L, L + 380], ['Nome', 'Vezes'], st.top.map(([n, c]) => [n, c]), grey);
   if (!st.total) { doc.setTextColor(...grey); doc.setFontSize(11); doc.text('Nenhuma entrega registrada neste período.', L, y); }
   doc.setTextColor(...grey); doc.setFontSize(8.5); doc.text('Gerado pelo app Controle de Chaves', L, 820);
@@ -781,9 +790,71 @@ async function perShare() {
   } catch (e) { toast(e && (e.name === 'AbortError' || e.code === 'declined') ? 'Envio cancelado' : 'Não consegui gerar o PDF. Confira a internet.'); }
   b.disabled = false; b.textContent = 'Enviar PDF do período';
 }
+/* ============ responsável pelo plantão ============
+   Plantão dia: 06h30 às 18h30. Plantão noite: 18h30 às 06h30. Das 06h00 às 06h30 o app pergunta se quer trocar o responsável. */
+const minsNow = () => { const n = new Date(); return n.getHours() * 60 + n.getMinutes(); };
+function shiftNow() {
+  const m = minsNow(), d = today();
+  if (m >= 390 && m < 1110) return {id: d + '-D', nome: 'dia', faixa: '06h30 às 18h30'};
+  if (m >= 1110) return {id: d + '-N', nome: 'noite', faixa: '18h30 às 06h30'};
+  return {id: addD(d, -1) + '-N', nome: 'noite', faixa: '18h30 às 06h30'};
+}
+const respList = () => local.resp || (local.resp = []);
+const respOf = id => { const l = respList().filter(x => x.shift === id); return l.length ? l[l.length - 1] : null; };
+const curResp = () => { const r = respOf(shiftNow().id); return r ? r.nome : ''; };
+function setResp(nome) {
+  const l = respList(); l.push({shift: shiftNow().id, nome, desde: Date.now()});
+  if (l.length > 400) l.splice(0, l.length - 400);
+  saveLocal(); renderResp();
+}
+function renderResp() {
+  const el = $('#respBar'), sh = shiftNow(), r = respOf(sh.id);
+  if (!ST().pw) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = r ? `<span>Plantão ${sh.nome} (${sh.faixa}): <b>${esc(r.nome)}</b></span><button type="button" class="btn mini" id="respSwap">Trocar</button>`
+    : `<span>Plantão ${sh.nome}: <b>sem responsável</b></span><button type="button" class="btn mini" id="respSwap">Registrar</button>`;
+  $('#respSwap').onclick = () => respSheet(!r ? 'novo' : 'manual');
+}
+function respSheet(kind) {
+  const sh = shiftNow(), r = respOf(sh.id), host = $('#sheetHost');
+  const names = [...new Set(respList().map(x => x.nome))].slice(-30);
+  const ask = kind === 'troca';
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>${ask ? 'Deseja trocar o responsável?' : kind === 'novo' ? 'Responsável pelo plantão' : 'Trocar responsável'}</h2>${kind === 'novo' ? '' : '<button class="btn mini" data-x>Fechar</button>'}</div>
+    <p class="small muted" style="margin:0">${ask ? `O plantão da noite vai até 06h30 e está com <b>${esc(r.nome)}</b>. Se o colaborador do dia já chegou, registre o nome dele agora. Às 06h30 o app vai pedir o responsável do plantão do dia.` : `Plantão ${sh.nome}, das ${sh.faixa}. As entregas e devoluções ficam registradas no nome de quem estiver responsável.`}</p>
+    <div><label for="rn">Nome do colaborador responsável</label><input id="rn" list="rnl" maxlength="60" autocapitalize="words" autocomplete="off"><datalist id="rnl">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist></div>
+    <p class="msg err" id="rMsg"></p>
+    <button type="button" class="btn pri" id="rOk">${ask ? 'Trocar responsável' : 'Registrar'}</button>
+    ${ask ? '<button type="button" class="btn" data-x>Não, manter ' + esc(r.nome) + '</button>' : ''}
+  </div></div>`;
+  const s = host.firstElementChild;
+  s.addEventListener('click', e => { if (e.target.matches('[data-x]')) { if (ask) swapAskedAt = Date.now(); closeSheet(); } });
+  const ok = () => { const v = s.querySelector('#rn').value.trim().replace(/\s+/g, ' '); if (v.length < 2) { s.querySelector('#rMsg').textContent = 'Escreva o nome do colaborador.'; return; } setResp(v); if (ask) swapAskedAt = Date.now(); closeSheet(); toast('Responsável registrado: ' + v); checkAuto(); };
+  s.querySelector('#rOk').onclick = ok;
+  s.querySelector('#rn').addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+  s.querySelector('#rn').focus();
+}
+let swapAskedAt = 0, lastShown = '';
+// devolve true se abriu a pergunta do plantão
+function checkShift(opened) {
+  if (!ST().pw) return false;
+  renderResp();
+  const busy = $('#sheetHost').firstElementChild;
+  const sh = shiftNow(), r = respOf(sh.id), m = minsNow();
+  if (!r) { if (!busy) respSheet('novo'); return true; }
+  // janela das 06h00 às 06h30: a cada abertura do app, pergunta se quer trocar (uma vez por abertura)
+  if (m >= 360 && m < 390 && opened && !busy && r.desde < Date.now() - 60e3 && Date.now() - swapAskedAt > 60e3) {
+    const lastSwap = respList().filter(x => x.shift === sh.id).pop();
+    if (!(lastSwap && minsOf(lastSwap.desde) >= 360 && sameDay(lastSwap.desde))) { respSheet('troca'); return true; }
+  }
+  return false;
+}
+const minsOf = ts => { const d = new Date(ts); return d.getHours() * 60 + d.getMinutes(); };
+const sameDay = ts => isoOf(new Date(ts)) === today();
 // A partir do horário marcado, enquanto o relatório de hoje não for enviado, o app abre o envio sozinho.
 let snoozeUntil = 0;
-function checkAuto() {
+function checkAuto(opened) {
+  if (checkShift(opened)) return;
   const s = ST();
   if (s.pw && !s.since) { s.since = today(); saveLocal(); }
   renderSent();
@@ -791,10 +862,10 @@ function checkAuto() {
   snoozeUntil = Date.now() + 30 * 60e3; sendSheet(true);
 }
 setInterval(checkAuto, 30e3);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAuto(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkAuto(true); });
 $('#dlRep').addEventListener('click', async () => {
   const q = v => '"' + String(v).replace(/"/g, '""') + '"';
-  const csv = '﻿Vestiário;Chave;Última pessoa;Data de retirada;Dias em aberto\n' + open.map(r => [SX[r.sexo], pad(r.num), r.nome, br(r.data), days(r)].map(q).join(';')).join('\n');
+  const csv = '﻿Vestiário;Chave;Última pessoa;Entregue por;Data de retirada;Dias em aberto\n' + open.map(r => [SX[r.sexo], pad(r.num), r.nome, r.entreguePor || '', br(r.data), days(r)].map(q).join(';')).join('\n');
   const blob = new Blob([csv], {type: 'text/csv'}), filename = `pendencias-chaves-${today()}.csv`;
   try {
     if (dl) await dl.save({filename, data: blob});
@@ -817,7 +888,7 @@ function renderHist() {
   const l = dayRows.filter(r => (!f || r.sexo === f) && (!q || r.nome.toLowerCase().includes(q) || String(r.num) === q.replace(/^0+/, ''))).sort((a, b) => a.entregueEm - b.entregueEm);
   $('#hCount').textContent = l.length ? `${l.length} registro${l.length > 1 ? 's' : ''}` : '';
   $('#hist').innerHTML = l.length ? l.map(r => `<div class="item"><div class="num ${r.sexo}">${pad(r.num)}</div>
-    <div class="tx"><b>${esc(r.nome)}</b><span class="small muted">${SX[r.sexo]} · ${br(r.data)}</span>
+    <div class="tx"><b>${esc(r.nome)}</b><span class="small muted">${SX[r.sexo]} · ${br(r.data)}${r.entreguePor ? ' · entregue por ' + esc(r.entreguePor) : ''}${r.recebidoPor ? ' · recebida por ' + esc(r.recebidoPor) : ''}</span>
       ${r.devolvido ? `<span class="pill ok">Devolvido OK${r.viaUrna ? ' · urna' : ''}</span> <span class="small muted">${hm(r.devolvidoEm)}</span>` : '<span class="pill late">Em aberto</span>'}</div>
     <div class="acts">${r.devolvido ? `<button class="btn mini" data-undo="${esc(r.id)}">Desfazer OK</button>` : `<button class="btn okb mini" data-ok="${esc(r.id)}">Devolvido OK</button>`}
       <button class="btn mini" data-del="${esc(r.id)}">${armed.has(r.id) ? 'Confirmar?' : 'Apagar'}</button></div></div>`).join('')
@@ -844,7 +915,7 @@ function renderAll() { renderBoards(); renderPend(); }
 route();
 fromLocal();
 renderSent();
-setTimeout(() => { if (!ST().pw) cfgSheet(true); else checkAuto(); }, 1200);
+setTimeout(() => { if (!ST().pw) cfgSheet(true); else checkAuto(true); }, 1200);
 (async () => {
   const c = window.claude;
   if (!c || typeof c.use !== 'function') {
