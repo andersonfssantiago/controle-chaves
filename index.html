@@ -142,6 +142,10 @@ a.btn{display:flex;align-items:center;justify-content:center;text-decoration:non
 .selact .btn{min-height:42px}
 body.selmode main{padding-bottom:calc(var(--nav-h) + 150px + env(safe-area-inset-bottom,0px))}body.selmode .toast{bottom:calc(var(--nav-h) + 130px + env(safe-area-inset-bottom,0px))}
 .mrow{display:grid;grid-template-columns:56px minmax(0,1fr);gap:8px;align-items:center}
+.gate{position:fixed;inset:0;z-index:60;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}
+.gate .gbox{background:var(--surface);border-radius:18px;padding:24px 20px;max-width:420px;width:100%;display:flex;flex-direction:column;gap:12px;text-align:center;box-shadow:0 8px 30px rgba(16,42,67,.12)}
+.gate .gbox p{margin:0}.gate .gbox h2{font-size:21px;margin:0}
+body.gated main,body.gated nav.tabs{visibility:hidden}
 .warn{background:var(--danger-soft);color:var(--danger);border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 </style>
 </head>
@@ -156,6 +160,7 @@ body.selmode main{padding-bottom:calc(var(--nav-h) + 150px + env(safe-area-inset
   <div class="respbar" id="respBar" hidden></div>
   <div class="warn" id="warn" hidden></div>
   <div class="alertbar" id="alertBar" hidden></div>
+  <div class="respbar" id="reqBar" hidden></div>
 
   <section id="v-quadro">
     <form class="card" id="quick" autocomplete="off">
@@ -227,6 +232,11 @@ body.selmode main{padding-bottom:calc(var(--nav-h) + 150px + env(safe-area-inset
       <div class="btns" style="margin-top:12px"><button class="btn" id="editCfg" type="button">Incluir ou excluir números (pede a senha)</button></div>
       <p class="small muted" id="setStatus" style="margin:10px 0 0"></p>
     </div>
+    <div class="card" id="devCard">
+      <div class="card-h"><h2>Aparelhos com acesso</h2></div>
+      <p class="small muted" style="margin:0 0 12px">Todos os aparelhos autorizados veem e registram as mesmas chaves. Celular novo só entra depois de aprovado aqui, com a senha do app.</p>
+      <div class="btns"><button class="btn" id="devGo" type="button">Ver aparelhos e pedidos de acesso</button></div>
+    </div>
   </section>
 
   <section id="v-historico" hidden>
@@ -248,12 +258,22 @@ body.selmode main{padding-bottom:calc(var(--nav-h) + 150px + env(safe-area-inset
 </div></nav>
 
 <div id="sheetHost"></div>
+<div class="gate" id="gate" hidden></div>
 <div class="selact" id="selAct" hidden><div class="in"><span id="selCount"></span><button type="button" class="btn pri" id="selGive" style="width:auto">Entregar</button><button type="button" class="btn okb" id="selBack">Devolvido OK</button><button type="button" class="btn" id="selClear" style="color:var(--ink)">Cancelar</button></div></div>
 <div class="toast" id="toast" hidden></div>
 
 <script>
 {
 'use strict';
+/* ============ app Android (.apk): compartilhar, copiar e aviso diário pelo sistema ============ */
+const AND = window.AndroidApp || null;
+const blobB64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(b); });
+async function andShare(blob, name, title) { AND.shareFile(await blobB64(blob), name, blob.type || (name.endsWith('.csv') ? 'text/csv' : 'application/pdf'), title || 'Enviar'); }
+if (AND) {
+  try { Object.defineProperty(navigator, 'canShare', {value: () => true, configurable: true}); } catch (e) {}
+  try { Object.defineProperty(navigator, 'share', {value: async o => { const f = o.files && o.files[0]; if (f) await andShare(f, f.name, o.title); }, configurable: true}); } catch (e) {}
+  try { Object.defineProperty(navigator, 'clipboard', {value: {writeText: async t => AND.copyText(String(t))}, configurable: true}); } catch (e) {}
+}
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad = n => String(n).padStart(2, '0');
@@ -294,22 +314,258 @@ async function addLoan(s, n, nome, data) {
   const r = {sexo: s, num: n, nome: nome.trim(), data, entregueEm: Date.now(), devolvido: false, devolvidoEm: null, viaUrna: false, entreguePor: curResp()};
   const id = Date.now().toString(36) + '-' + s + pad(n);
   if (mode === 'db') await db.collection('loans').doc(id).set(r);
-  else { local.loans[id] = r; saveLocal(); fromLocal(); }
+  else { r.mod = Date.now(); local.loans[id] = r; qLoan(id); saveLocal(); fromLocal(); syncSoon(); }
 }
 async function patch(id, ch) {
   if (ch.devolvido === true) ch = {...ch, recebidoPor: curResp()};
   if (ch.devolvido === false) ch = {...ch, recebidoPor: null};
   if (mode === 'db') await db.collection('loans').doc(id).update(ch);
-  else { Object.assign(local.loans[id], ch); saveLocal(); fromLocal(); }
+  else { if (!local.loans[id]) return; Object.assign(local.loans[id], ch, {mod: Math.max(Date.now(), (local.loans[id].mod || 0) + 1)}); qLoan(id); saveLocal(); fromLocal(); syncSoon(); }
 }
 async function remove(id) {
   if (mode === 'db') await db.collection('loans').doc(id).delete();
-  else { delete local.loans[id]; saveLocal(); fromLocal(); }
+  else { const old = local.loans[id]; if (old && canSync()) outQ().loans[id] = {id, ...old, deleted: true, mod: Math.max(Date.now(), (old.mod || 0) + 1)}; delete local.loans[id]; saveLocal(); fromLocal(); syncSoon(); }
 }
 async function setLocker(k, v) {
   if (mode === 'db') { if (v) await db.collection('lockers').doc(k).set(v); else await db.collection('lockers').doc(k).delete(); }
-  else { local.lockers = local.lockers || {}; if (v) local.lockers[k] = v; else delete local.lockers[k]; saveLocal(); fromLocal(); }
+  else { local.lockers = local.lockers || {}; if (v) local.lockers[k] = v; else delete local.lockers[k]; qKv('locker:' + k, v || null); saveLocal(); fromLocal(); syncSoon(); }
 }
+/* ============ sincronização entre aparelhos (tablets Android e iPhone) ============
+   Cada aparelho grava primeiro em si mesmo e depois envia ao servidor; a cada poucos segundos
+   busca o que os outros aparelhos registraram. Aparelho novo só entra depois de aprovado pela coordenação. */
+const SYNC_URL = 'https://whvhqsvfocoaydiidkhl.supabase.co/functions/v1/chaves';
+const canSync = () => mode !== 'db';
+const rnd = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), x => x.toString(16).padStart(2, '0')).join('');
+function devInfo() {
+  if (!local.dev) { local.dev = {id: 'd' + rnd(8), secret: rnd(24), status: 'novo', nome: ''}; saveLocal(); }
+  return local.dev;
+}
+const approved = () => devInfo().status === 'aprovado';
+const hasLocalData = () => Object.keys(local.loans).length > 0 || !!(local.settings && local.settings.pw);
+const outQ = () => local.out || (local.out = {loans: {}, kv: {}});
+const kvMod = () => local.kvMod || (local.kvMod = {});
+function qLoan(id) { if (!canSync()) return; const r = local.loans[id]; outQ().loans[id] = r ? {id, ...r} : {id, deleted: true, mod: Date.now(), sexo: 'F', num: 1, nome: '', data: today()}; }
+function qKv(k, v, mod) { if (!canSync()) return; mod = mod || Date.now(); kvMod()[k] = mod; outQ().kv[k] = v == null ? {k, deleted: true, mod} : {k, v, mod}; }
+const settingsVal = () => { const s = ST(); return {pw: s.pw || '', numbers: s.numbers || [], hora: s.hora || '18:30', since: s.since || ''}; };
+const pending = () => Object.keys(outQ().loans).length + Object.keys(outQ().kv).length;
+
+async function api(body) {
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 45e3);
+  try {
+    const d = devInfo();
+    const r = await fetch(SYNC_URL, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({...body, device: d.id, secret: d.secret}), signal: ctl.signal});
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 403 && j.status) { const e = new Error(j.error || 'sem autorização'); e.status = j.status; throw e; }
+    if (!r.ok || j.ok === false) throw new Error(j.error || ('erro ' + r.status));
+    return j;
+  } finally { clearTimeout(t); }
+}
+
+// Na primeira sincronização, manda tudo o que já está guardado neste aparelho
+function queueEverything() {
+  for (const [id, r] of Object.entries(local.loans)) { if (!r.mod) r.mod = Math.max(r.entregueEm || 0, r.devolvidoEm || 0) || 1; outQ().loans[id] = {id, ...r}; }
+  for (const [k, v] of Object.entries(local.lockers || {})) qKv('locker:' + k, v, kvMod()['locker:' + k] || Date.parse(v.desde || '') || 1);
+  for (const x of local.resp || []) qKv('resp:' + x.shift + '-' + Number(x.desde || 0).toString(36), x, x.desde || 1);
+  const s = ST();
+  if (s.pw) qKv('settings', settingsVal(), kvMod().settings || 1);
+  for (const d of s.sentDays || []) qKv('sent:' + d, true, kvMod()['sent:' + d] || 1);
+}
+
+function applyRemote(j) {
+  let changed = false;
+  for (const r of j.loans || []) {
+    if (outQ().loans[r.id]) continue; // alteração deste aparelho ainda não enviada vence
+    const cur = local.loans[r.id];
+    if (cur && (cur.mod || 0) > r.mod) continue;
+    const {id, deleted, ...rec} = r;
+    if (deleted) { if (cur) { delete local.loans[id]; changed = true; } }
+    else { local.loans[id] = rec; changed = true; }
+  }
+  const s = ST();
+  for (const x of j.kv || []) {
+    if (outQ().kv[x.k] || (kvMod()[x.k] || 0) > x.mod) continue;
+    kvMod()[x.k] = x.mod; changed = true;
+    if (x.k === 'settings') {
+      const v = x.v || {};
+      if (v.pw) s.pw = v.pw;
+      if (Array.isArray(v.numbers)) s.numbers = v.numbers;
+      if (v.hora) s.hora = v.hora;
+      if (v.since && (!s.since || v.since < s.since)) s.since = v.since;
+    } else if (x.k.startsWith('sent:')) {
+      const d = x.k.slice(5), l = s.sentDays || (s.sentDays = []);
+      if (x.deleted) { const i = l.indexOf(d); if (i >= 0) l.splice(i, 1); } else if (!l.includes(d)) l.push(d);
+      l.sort(); if (l.length > 60) l.splice(0, l.length - 60);
+    } else if (x.k.startsWith('locker:')) {
+      local.lockers = local.lockers || {};
+      if (x.deleted || !x.v) delete local.lockers[x.k.slice(7)]; else local.lockers[x.k.slice(7)] = x.v;
+    } else if (x.k.startsWith('resp:') && x.v && !x.deleted) {
+      const l = respList();
+      if (!l.some(y => y.shift === x.v.shift && y.desde === x.v.desde)) { l.push(x.v); l.sort((a, b) => (a.desde || 0) - (b.desde || 0)); if (l.length > 400) l.splice(0, l.length - 400); }
+    }
+  }
+  return changed;
+}
+
+let syncing = null, syncTimer = null, lastActivity = Date.now(), pendReq = 0, syncFails = 0;
+function syncSoon(ms = 400) { if (!canSync()) return; lastActivity = Date.now(); clearTimeout(syncTimer); syncTimer = setTimeout(syncNow, ms); }
+function syncNow() { if (!syncing) syncing = doSync().finally(() => { syncing = null; schedule(); }); return syncing; }
+function schedule() {
+  clearTimeout(syncTimer);
+  if (!canSync() || !approved() || document.hidden) return;
+  // perto de uma movimentação: confere a cada 5 s; parado: a cada 30 s
+  syncTimer = setTimeout(syncNow, Date.now() - lastActivity < 3 * 60e3 ? 5e3 : 30e3);
+}
+async function doSync() {
+  if (!canSync() || !approved()) return;
+  if (!navigator.onLine) { showSync(); return; }
+  try {
+    for (let round = 0; round < 20; round++) {
+      const o = outQ(), lids = Object.keys(o.loans).slice(0, 500), kids = Object.keys(o.kv).slice(0, 500);
+      const sent = {l: lids.map(i => o.loans[i]), k: kids.map(k => o.kv[k])};
+      const j = await api({action: 'sync2', since: Math.max(0, (local.cursor || 0) - 50), loans: sent.l, kv: sent.k});
+      // só tira da fila o que não mudou de novo enquanto enviava
+      lids.forEach((i, n) => { if (o.loans[i] === sent.l[n]) delete o.loans[i]; });
+      kids.forEach((k, n) => { if (o.kv[k] === sent.k[n]) delete o.kv[k]; });
+      const ch = applyRemote(j);
+      local.cursor = j.cursor; local.dev.admin = !!j.admin; pendReq = j.pend || 0;
+      if (!local.boot) local.boot = Date.now();
+      saveLocal();
+      if (ch) { lastActivity = Date.now(); fromLocal(); renderSent(); renderResp(); }
+      if (!j.more && !pending()) break;
+    }
+    syncFails = 0;
+  } catch (e) {
+    if (e.status) return lostAccess(e.status);
+    syncFails++;
+  }
+  showSync(); renderPendReq();
+}
+function showSync() {
+  if (!canSync()) return;
+  if (!approved()) { setSync('local'); $('#sync span').textContent = 'Aguardando autorização'; return; }
+  const n = pending();
+  if (navigator.onLine && !syncFails && !n) { setSync('ok'); $('#sync span').textContent = 'Sincronizado'; }
+  else { setSync('err'); $('#sync span').textContent = navigator.onLine ? (n ? `${n} para enviar` : 'Sem conexão') : `Sem internet${n ? ` · ${n} para enviar` : ''}`; }
+}
+addEventListener('online', () => syncSoon(100));
+addEventListener('offline', showSync);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncSoon(100); });
+
+/* ---- autorização do aparelho ---- */
+function lostAccess(status) {
+  const d = devInfo();
+  if (status === 'pendente' || status === 'recusado') { d.status = status; saveLocal(); return gate(); }
+  // removido ou desconhecido: apaga os dados deste aparelho e pede acesso de novo
+  const nome = d.nome;
+  local = {loans: {}, dev: {id: 'd' + rnd(8), secret: rnd(24), status: 'novo', nome}};
+  saveLocal(); fromLocal(); renderSent();
+  gate(status === 'removido' ? 'O acesso deste aparelho foi removido pela coordenação. Os dados foram apagados dele.' : '');
+}
+let gateTimer = null;
+async function askAccess(quiet) {
+  const d = devInfo();
+  try {
+    const j = await api({action: 'register', nome: d.nome, modelo: navigator.userAgent.slice(0, 120)});
+    d.status = j.status; d.admin = !!j.admin; saveLocal();
+  } catch (e) { if (!quiet) throw e; }
+  return d.status;
+}
+function gate(msg) {
+  const d = devInfo(), soft = hasLocalData();
+  clearTimeout(gateTimer);
+  if (d.status === 'aprovado') { $('#gate').hidden = true; document.body.classList.remove('gated'); return; }
+  // aparelho que já tinha registros continua funcionando enquanto espera; aparelho novo fica travado
+  const g = $('#gate');
+  if (soft && d.nome && d.status === 'pendente') {
+    g.hidden = true; document.body.classList.remove('gated');
+    warn('Este aparelho está aguardando a coordenação autorizar a sincronização. Enquanto isso, os registros ficam guardados nele.');
+    gateTimer = setTimeout(async () => { if (await askAccess(true) === 'aprovado') onApproved(); else gate(); }, 20e3);
+    return;
+  }
+  document.body.classList.add('gated'); g.hidden = false;
+  const wait = d.nome && d.status === 'pendente', refused = d.status === 'recusado';
+  g.innerHTML = `<div class="gbox">
+    <div class="logo" style="margin:0 auto 6px"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M12 12v9M12 17h3M12 20h2"/></svg></div>
+    <h2>${wait ? 'Aguardando autorização' : refused ? 'Acesso recusado' : 'Pedir acesso'}</h2>
+    ${msg ? `<p class="msg err">${esc(msg)}</p>` : ''}
+    ${wait ? `<p>O pedido de <b>${esc(d.nome)}</b> foi enviado. Assim que a coordenação aprovar, o app abre sozinho.</p>
+      <button type="button" class="btn pri" id="gChk">Verificar agora</button><button type="button" class="btn" id="gName">Corrigir o nome</button>`
+    : `<p>${refused ? 'A coordenação recusou o acesso deste aparelho. Você pode pedir de novo.' : 'Para ver e registrar as chaves, este aparelho precisa ser autorizado pela coordenação.'}</p>
+      <div style="text-align:left"><label for="gN">Seu nome (ou o nome do aparelho, ex.: Tablet vestiário)</label><input id="gN" maxlength="60" autocapitalize="words" autocomplete="off" value="${esc(d.nome || '')}"></div>
+      <button type="button" class="btn pri" id="gAsk">Pedir acesso</button>`}
+    <p class="small muted" id="gMsg"></p></div>`;
+  const m = t => g.querySelector('#gMsg').textContent = t;
+  const check = async () => {
+    try { const st = await askAccess(false); if (st === 'aprovado') onApproved(); else { m(st === 'recusado' ? '' : 'Ainda não aprovado.'); if (st === 'recusado') gate(); } }
+    catch (e) { m(navigator.onLine ? 'Não foi possível falar com o servidor. Tente de novo.' : 'Sem internet. Conecte o aparelho à internet.'); }
+  };
+  const ask = g.querySelector('#gAsk');
+  if (ask) ask.onclick = async () => {
+    const v = g.querySelector('#gN').value.trim().replace(/\s+/g, ' ');
+    if (v.length < 2) return m('Escreva seu nome.');
+    d.nome = v; if (d.status === 'recusado') d.status = 'novo'; saveLocal(); ask.disabled = true; m('Enviando pedido…');
+    await check(); ask.disabled = false; if (devInfo().status === 'pendente') gate();
+  };
+  const ck = g.querySelector('#gChk'); if (ck) ck.onclick = check;
+  const nm = g.querySelector('#gName'); if (nm) nm.onclick = () => { d.status = 'novo'; saveLocal(); gate(); };
+  if (wait) gateTimer = setTimeout(async () => { if (await askAccess(true) === 'aprovado') onApproved(); else gate(); }, 10e3);
+}
+let started = false;
+function onApproved() {
+  clearTimeout(gateTimer); warn('');
+  $('#gate').hidden = true; document.body.classList.remove('gated');
+  if (!local.boot) queueEverything();
+  saveLocal(); showSync();
+  syncNow().then(() => startApp());
+}
+function startApp() { if (started) return; started = true; if (!ST().pw) cfgSheet(true); else checkAuto(true); }
+async function startSync() {
+  const d = devInfo();
+  if (d.status === 'aprovado') return onApproved();
+  // aparelho que já estava em uso: identifica sozinho e tenta entrar (o primeiro aparelho é aprovado na hora)
+  if (hasLocalData() && !d.nome) d.nome = (/iPhone|iPad/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Aparelho Android' : 'Navegador') + ' ' + d.id.slice(1, 5).toUpperCase() + ' (já em uso)';
+  if (d.nome && d.status !== 'recusado') { try { if (await askAccess(false) === 'aprovado') return onApproved(); } catch (e) {} }
+  gate();
+  if (hasLocalData()) startApp();
+}
+
+/* ---- pedidos de acesso (coordenação) ---- */
+function renderPendReq() {
+  const el = $('#reqBar');
+  if (!el) return;
+  if (!pendReq || !local.dev || !local.dev.admin) { el.hidden = true; return; }
+  el.hidden = false;
+  el.innerHTML = `<span>${pendReq === 1 ? '1 pedido de acesso aguardando' : pendReq + ' pedidos de acesso aguardando'}</span><button type="button" class="btn mini" id="reqGo">Ver</button>`;
+  $('#reqGo').onclick = () => devicesSheet();
+}
+async function devicesSheet() {
+  const host = $('#sheetHost');
+  host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
+    <div class="card-h" style="margin:0"><h2>Aparelhos com acesso</h2><button class="btn mini" data-x>Fechar</button></div>
+    <p class="small muted" style="margin:0">Aprove só os aparelhos da equipe. Para aprovar, recusar ou remover, digite a senha do app.</p>
+    <div><label for="dPw">Senha do app</label><input id="dPw" type="password" autocomplete="current-password"></div>
+    <p class="msg err" id="dMsg"></p><div id="dList"><p class="small muted">Carregando…</p></div></div></div>`;
+  const sh = host.firstElementChild, msg = t => sh.querySelector('#dMsg').textContent = t;
+  sh.addEventListener('click', e => { if (e.target.matches('[data-x]')) closeSheet(); });
+  const ST_TX = {aprovado: 'Autorizado', pendente: 'Aguardando aprovação', recusado: 'Recusado', removido: 'Removido'};
+  const draw = list => {
+    sh.querySelector('#dList').innerHTML = list.filter(x => x.status !== 'removido').map(x => `<div class="nl" style="flex-wrap:wrap">
+      <span style="min-width:150px">${esc(x.nome || 'Sem nome')}${x.id === local.dev.id ? ' (este aparelho)' : ''}<br><small class="muted" style="font-weight:400">${ST_TX[x.status] || x.status}${x.admin ? ' · coordenação' : ''}${x.visto ? ' · visto ' + hm(x.visto) : ''}</small></span>
+      ${x.status === 'pendente' || x.status === 'recusado' ? `<button class="btn okb mini" data-d="aprovar" data-t="${esc(x.id)}">Aprovar</button><button class="btn mini" data-d="coordenacao" data-t="${esc(x.id)}">Aprovar como coordenação</button>${x.status === 'pendente' ? `<button class="btn mini" data-d="recusar" data-t="${esc(x.id)}">Recusar</button>` : ''}`
+      : x.id === local.dev.id ? '' : `${x.admin ? '' : `<button class="btn mini" data-d="coordenacao" data-t="${esc(x.id)}">Tornar coordenação</button>`}<button class="btn mini" data-d="remover" data-t="${esc(x.id)}" style="color:var(--danger)">Remover acesso</button>`}
+    </div>`).join('') || '<p class="small muted">Nenhum aparelho.</p>';
+  };
+  try { draw((await api({action: 'devices'})).devices); } catch (e) { sh.querySelector('#dList').innerHTML = '<p class="msg err">Não foi possível carregar. Confira a internet.</p>'; }
+  sh.querySelector('#dList').addEventListener('click', async e => {
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    const pw = sh.querySelector('#dPw').value; if (!pw) { msg('Digite a senha do app.'); sh.querySelector('#dPw').focus(); return; }
+    if (b.dataset.d === 'remover' && b.textContent !== 'Confirmar remoção?') { b.textContent = 'Confirmar remoção?'; return; }
+    b.disabled = true;
+    try { const j = await api({action: 'decide', target: b.dataset.t, decision: b.dataset.d, pw: await hashPw(pw)}); msg(''); draw(j.devices); toast('Feito'); syncSoon(100); }
+    catch (err) { msg(err.message === 'senha incorreta' ? 'Senha incorreta.' : 'Não foi possível salvar: ' + err.message); b.disabled = false; }
+  });
+}
+
 const openOf = (s, n) => open.find(r => r.sexo === s && r.num === n);
 const isLate = r => r.data < today();
 const days = r => Math.round((new Date(today() + 'T12:00') - new Date(r.data + 'T12:00')) / 864e5);
@@ -548,9 +804,9 @@ function missedDays() {
 function markSent() {
   const l = ST().sentDays || (ST().sentDays = []);
   // um envio cobre os dias atrasados; o de hoje só conta a partir do horário marcado
-  for (const d of missedDays()) if (!l.includes(d)) l.push(d);
+  for (const d of missedDays()) if (!l.includes(d)) { l.push(d); qKv('sent:' + d, true); }
   if (l.length > 60) l.splice(0, l.length - 60);
-  saveLocal(); renderSent();
+  saveLocal(); renderSent(); syncSoon();
 }
 function renderAlert() {
   const miss = missedDays(), el = $('#alertBar');
@@ -563,12 +819,13 @@ function renderAlert() {
 }
 function renderSent() {
   renderAlert();
+  if (AND) { try { AND.setReportTime(ST().hora || '18:30'); if (ST().pw && afterHora() && sentToday()) AND.setReportSent(today()); } catch (e) {} }
   const s = ST(), el = $('#sentLine');
   const n = s.numbers.length;
   el.innerHTML = !sentToday() ? '<b style="color:var(--danger)">Relatório pendente de envio.</b>' : afterHora() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Lembrete de envio hoje às ${esc(s.hora)}${n ? ` para ${n} número${n > 1 ? 's' : ''}` : ''}.`;
   $('#horaTxt').textContent = s.hora;
   $('#numList').innerHTML = n ? s.numbers.map(x => `<div class="nl"><span>${esc(fmtTel(x))}</span></div>`).join('') : '<p class="small muted" style="margin:0">Nenhum número cadastrado.</p>';
-  $('#setStatus').textContent = s.pw ? 'Ajustes protegidos por senha e guardados neste aparelho.' : '';
+  $('#setStatus').textContent = s.pw ? (mode === 'db' ? 'Ajustes protegidos por senha.' : 'Ajustes protegidos por senha e iguais em todos os aparelhos da equipe.') : '';
 }
 /* ---- senha e configuração ---- */
 function cfgSheet(first) {
@@ -607,8 +864,8 @@ function cfgSheet(first) {
       if (!s.since) s.since = today();
       try { s.pw = await hashPw(a); } catch (e) { return msg('Este aparelho não conseguiu guardar a senha.'); }
     }
-    s.numbers = nums; s.hora = sh.querySelector('#cHora').value || '18:30';
-    saveLocal(); renderSent(); closeSheet(); toast(first ? 'App configurado' : 'Ajustes salvos'); if (first) setTimeout(() => checkAuto(true), 400);
+    s.numbers = nums; s.hora = sh.querySelector('#cHora').value || '18:30'; qKv('settings', settingsVal());
+    saveLocal(); renderSent(); syncSoon(); closeSheet(); toast(first ? 'App configurado' : 'Ajustes salvos'); if (first) setTimeout(() => checkAuto(true), 400);
   };
 }
 function askPw(then) {
@@ -626,6 +883,7 @@ function askPw(then) {
   sh.querySelector('#pw').addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
   sh.querySelector('#pw').focus();
 }
+$('#devGo').addEventListener('click', () => mode === 'db' ? toast('Disponível no app instalado.') : approved() ? devicesSheet() : toast('Este aparelho ainda não foi autorizado.'));
 $('#editCfg').addEventListener('click', () => ST().pw ? askPw(() => cfgSheet(false)) : cfgSheet(true));
 function movesToday() {
   const t = today(), isT = ts => { if (!ts) return false; const d = new Date(ts); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) === t; };
@@ -640,7 +898,7 @@ function loadJsPDF() {
   if (window.jspdf) return Promise.resolve(window.jspdf.jsPDF);
   if (!jsPDFLoad) jsPDFLoad = new Promise((res, rej) => {
     const s = document.createElement('script');
-    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.src = AND ? 'jspdf.umd.min.js' : 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
     s.onload = () => window.jspdf ? res(window.jspdf.jsPDF) : rej(new Error('jspdf'));
     s.onerror = () => { jsPDFLoad = null; rej(new Error('jspdf')); };
     document.head.appendChild(s);
@@ -713,6 +971,7 @@ const pdfName = () => `relatorio-chaves-${today()}.pdf`;
 const waDigits = v => { let d = String(v || '').replace(/\D/g, ''); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
 async function pdfBlob() { const JsPDF = await loadJsPDF(); return buildPDF(JsPDF).output('blob'); }
 async function savePDF(blob, name = pdfName()) {
+  if (AND) return andShare(blob, name, 'Salvar ou enviar');
   if (dl) { await dl.save({filename: name, data: blob}); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 }
@@ -874,7 +1133,7 @@ const respList = () => local.resp || (local.resp = []);
 const respOf = id => { const l = respList().filter(x => x.shift === id); return l.length ? l[l.length - 1] : null; };
 const curResp = () => { const r = respOf(shiftNow().id); return r ? r.nome : ''; };
 function setResp(nome) {
-  const l = respList(); l.push({shift: shiftNow().id, nome, desde: Date.now()});
+  const l = respList(), e = {shift: shiftNow().id, nome, desde: Date.now()}; l.push(e); qKv('resp:' + e.shift + '-' + e.desde.toString(36), e); syncSoon();
   if (l.length > 400) l.splice(0, l.length - 400);
   saveLocal(); renderResp();
 }
@@ -939,7 +1198,8 @@ $('#dlRep').addEventListener('click', async () => {
   const csv = '﻿Vestiário;Chave;Última pessoa;Entregue por;Data de retirada;Dias em aberto\n' + open.map(r => [SX[r.sexo], pad(r.num), r.nome, r.entreguePor || '', br(r.data), days(r)].map(q).join(';')).join('\n');
   const blob = new Blob([csv], {type: 'text/csv'}), filename = `pendencias-chaves-${today()}.csv`;
   try {
-    if (dl) await dl.save({filename, data: blob});
+    if (AND) await andShare(blob, filename, 'Salvar ou enviar a planilha');
+    else if (dl) await dl.save({filename, data: blob});
     else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
   } catch (e) { toast('Download cancelado.'); }
 });
@@ -986,20 +1246,20 @@ function renderAll() { renderBoards(); renderPend(); }
 route();
 fromLocal();
 renderSent();
-setTimeout(() => { if (!ST().pw) cfgSheet(true); else checkAuto(true); }, 1200);
 (async () => {
   const c = window.claude;
   if (!c || typeof c.use !== 'function') {
     // app instalado no celular: registros guardados neste aparelho
-    setSync('local');
+    setSync('local'); setTimeout(startSync, 300);
     try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) {}
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if (!AND && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
     return;
   }
   setSync('wait');
   const [d, dwn] = await Promise.all(['db', 'downloads'].map(n => c.use(n).catch(() => null)));
   dl = dwn;
-  if (!d) { setSync('local'); return; }
+  if (!d) { setSync('local'); setTimeout(startSync, 300); return; }
+  setTimeout(() => { if (!ST().pw) cfgSheet(true); else checkAuto(true); }, 1200);
   let first = true;
   const to = setTimeout(() => { if (first) { setSync('err'); warn('Os registros estão demorando para carregar. Verifique a internet.'); } }, 10000);
   d.collection('lockers').onSnapshot(sn => { lockers = Object.fromEntries(sn.docs.map(x => [x.id, x.data()])); renderAll(); }, () => {});
