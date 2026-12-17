@@ -229,7 +229,9 @@ body.gated main,body.gated nav.tabs{visibility:hidden}
       <div class="small" style="margin-bottom:6px"><b>Horário:</b> <span id="horaTxt"></span></div>
       <div class="small" style="margin-bottom:4px"><b>Números que recebem o relatório:</b></div>
       <div id="numList"></div>
-      <div class="btns" style="margin-top:12px"><button class="btn" id="editCfg" type="button">Incluir ou excluir números (pede a senha)</button></div>
+      <div class="small" style="margin:10px 0 6px"><b>E-mails (envio automático):</b></div>
+      <div id="mailList"></div>
+      <div class="btns" style="margin-top:12px"><button class="btn" id="editCfg" type="button">Incluir ou excluir números e e-mails (pede a senha)</button></div>
       <p class="small muted" id="setStatus" style="margin:10px 0 0"></p>
     </div>
     <div class="card" id="devCard">
@@ -346,7 +348,9 @@ const outQ = () => local.out || (local.out = {loans: {}, kv: {}});
 const kvMod = () => local.kvMod || (local.kvMod = {});
 function qLoan(id) { if (!canSync()) return; const r = local.loans[id]; outQ().loans[id] = r ? {id, ...r} : {id, deleted: true, mod: Date.now(), sexo: 'F', num: 1, nome: '', data: today()}; }
 function qKv(k, v, mod) { if (!canSync()) return; mod = mod || Date.now(); kvMod()[k] = mod; outQ().kv[k] = v == null ? {k, deleted: true, mod} : {k, v, mod}; }
-const settingsVal = () => { const s = ST(); return {pw: s.pw || '', numbers: s.numbers || [], hora: s.hora || '18:30', since: s.since || ''}; };
+const settingsVal = () => { const s = ST(); return {pw: s.pw || '', numbers: s.numbers || [], emails: s.emails || [], hora: s.hora || '18:30', since: s.since || ''}; };
+const emailOn = () => canSync() && approved() && (ST().emails || []).length > 0;
+const okMail = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 const pending = () => Object.keys(outQ().loans).length + Object.keys(outQ().kv).length;
 
 async function api(body) {
@@ -389,6 +393,7 @@ function applyRemote(j) {
       const v = x.v || {};
       if (v.pw) s.pw = v.pw;
       if (Array.isArray(v.numbers)) s.numbers = v.numbers;
+      if (Array.isArray(v.emails)) s.emails = v.emails;
       if (v.hora) s.hora = v.hora;
       if (v.since && (!s.since || v.since < s.since)) s.since = v.since;
     } else if (x.k.startsWith('sent:')) {
@@ -822,20 +827,32 @@ function renderSent() {
   if (AND) { try { AND.setReportTime(ST().hora || '18:30'); if (ST().pw && afterHora() && sentToday()) AND.setReportSent(today()); } catch (e) {} }
   const s = ST(), el = $('#sentLine');
   const n = s.numbers.length;
-  el.innerHTML = !sentToday() ? '<b style="color:var(--danger)">Relatório pendente de envio.</b>' : afterHora() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : `Lembrete de envio hoje às ${esc(s.hora)}${n ? ` para ${n} número${n > 1 ? 's' : ''}` : ''}.`;
+  el.innerHTML = !sentToday() ? '<b style="color:var(--danger)">Relatório pendente de envio.</b>' : afterHora() ? '<b>Relatório de hoje enviado.</b> Você pode enviar de novo a qualquer momento.' : (emailOn() ? `Envio automático por e-mail hoje às ${esc(s.hora)}.` : `Lembrete de envio hoje às ${esc(s.hora)}${n ? ` para ${n} número${n > 1 ? 's' : ''}` : ''}.`);
   $('#horaTxt').textContent = s.hora;
   $('#numList').innerHTML = n ? s.numbers.map(x => `<div class="nl"><span>${esc(fmtTel(x))}</span></div>`).join('') : '<p class="small muted" style="margin:0">Nenhum número cadastrado.</p>';
+  const em = s.emails || [];
+  $('#mailList').innerHTML = em.length ? em.map(x => `<div class="nl"><span>${esc(x)}</span></div>`).join('') + `<p class="small muted" style="margin:6px 0 0">Todo dia às ${esc(s.hora)} o servidor envia o PDF para esses e-mails, sozinho.</p>` : '<p class="small muted" style="margin:0">Nenhum e-mail cadastrado. Sem e-mail, o envio é feito à mão pelo WhatsApp.</p>';
   $('#setStatus').textContent = s.pw ? (mode === 'db' ? 'Ajustes protegidos por senha.' : 'Ajustes protegidos por senha e iguais em todos os aparelhos da equipe.') : '';
 }
 /* ---- senha e configuração ---- */
 function cfgSheet(first) {
   const s = ST(), host = $('#sheetHost');
-  let nums = s.numbers.slice();
+  let nums = s.numbers.slice(), mails = (s.emails || []).slice();
   host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
-    <div class="card-h" style="margin:0"><h2>${first ? 'Configurar o app' : 'Números e horário'}</h2>${first ? '' : '<button class="btn mini" data-x>Fechar</button>'}</div>
+    <div class="card-h" style="margin:0"><h2>${first ? 'Configurar o app' : 'Números, e-mails e horário'}</h2>${first ? '' : '<button class="btn mini" data-x>Fechar</button>'}</div>
     ${first ? '<p class="small muted" style="margin:0">Cadastre os números que vão receber o relatório diário e crie uma senha. Depois, só com essa senha será possível incluir ou excluir números.</p>' : ''}
     <div><label for="cNum">Incluir número de WhatsApp (com DDD)</label><div style="display:flex;gap:8px"><input id="cNum" type="tel" inputmode="tel" placeholder="(27) 99999-9999"><button type="button" class="btn" id="cAdd">Incluir</button></div></div>
     <div id="cList"></div>
+    ${mode === 'db' ? '' : `<div><label for="cMail">Incluir e-mail que recebe o relatório automático</label><div style="display:flex;gap:8px"><input id="cMail" type="email" inputmode="email" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="nome@exemplo.com"><button type="button" class="btn" id="cMailAdd">Incluir</button></div></div>
+    <div id="cMList"></div>
+    <div style="border:1px solid var(--line,#DCE3EB);border-radius:12px;padding:10px 12px">
+      <b class="small">Conta do Gmail que envia os relatórios</b>
+      <p class="small muted" id="gStat" style="margin:4px 0 8px">Conferindo…</p>
+      <label for="gUser">E-mail do Gmail</label><input id="gUser" type="email" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="conta@gmail.com">
+      <label for="gPass" style="margin-top:6px">Senha de app (16 letras)</label><input id="gPass" type="password" autocomplete="off" spellcheck="false">
+      <p class="small" id="gMsg" style="margin:6px 0"></p>
+      <button type="button" class="btn" id="gSave">Salvar e testar a conta</button>
+    </div>`}
     <div><label for="cHora">Horário do envio automático</label><input id="cHora" type="time" value="${esc(s.hora)}"></div>
     ${first ? `<div><label for="cPw">Crie uma senha (mínimo 4 caracteres)</label><input id="cPw" type="password" autocomplete="new-password"></div>
     <div><label for="cPw2">Repita a senha</label><input id="cPw2" type="password" autocomplete="new-password"></div>` : ''}
@@ -844,7 +861,34 @@ function cfgSheet(first) {
   </div></div>`;
   const sh = host.firstElementChild, msg = t => sh.querySelector('#cMsg').textContent = t;
   const draw = () => { sh.querySelector('#cList').innerHTML = nums.map((x, i) => `<div class="nl"><span>${esc(fmtTel(x))}</span><button type="button" class="btn mini" data-rm="${i}">Excluir</button></div>`).join(''); };
-  draw();
+  const drawM = () => { const el = sh.querySelector('#cMList'); if (el) el.innerHTML = mails.map((x, i) => `<div class="nl"><span>${esc(x)}</span><button type="button" class="btn mini" data-rmm="${i}">Excluir</button></div>`).join(''); };
+  draw(); drawM();
+  const gs = sh.querySelector('#gSave');
+  if (gs) {
+    const st = sh.querySelector('#gStat'), gm = sh.querySelector('#gMsg');
+    if (approved()) api({action: 'gmail_status'}).then(j => { st.textContent = j.user ? 'Ligada: ' + j.user + '. Para trocar, preencha de novo abaixo.' : 'Ainda não configurada.'; if (j.user) sh.querySelector('#gUser').value = j.user; }).catch(() => { st.textContent = 'Sem internet para conferir.'; });
+    else st.textContent = 'Este aparelho ainda não foi autorizado.';
+    gs.onclick = async () => {
+      const user = sh.querySelector('#gUser').value.trim(), pass = sh.querySelector('#gPass').value.replace(/\s/g, '');
+      if (!okMail(user)) { gm.textContent = 'Escreva o e-mail do Gmail.'; return; }
+      if (pass.length !== 16) { gm.textContent = 'A senha de app tem 16 letras.'; return; }
+      gs.disabled = true; gs.textContent = 'Testando…'; gm.textContent = '';
+      try {
+        const j = await api({action: 'set_gmail', user, pass, pw: ST().pw});
+        st.textContent = 'Ligada: ' + j.user + '.'; gm.textContent = 'Pronto! Mandamos um e-mail de teste para ' + j.user + '.'; sh.querySelector('#gPass').value = '';
+      } catch (e) { gm.textContent = 'Não funcionou: ' + e.message + '. Confira o e-mail e a senha de app.'; }
+      gs.disabled = false; gs.textContent = 'Salvar e testar a conta';
+    };
+  }
+  const ma = sh.querySelector('#cMailAdd');
+  if (ma) ma.onclick = () => {
+    const v = sh.querySelector('#cMail').value.trim().toLowerCase();
+    if (!okMail(v)) return msg('E-mail inválido. Ex.: nome@exemplo.com');
+    if (mails.includes(v)) return msg('Esse e-mail já está na lista.');
+    if (mails.length >= 10) return msg('No máximo 10 e-mails.');
+    mails.push(v); sh.querySelector('#cMail').value = ''; msg(''); drawM();
+  };
+  sh.addEventListener('click', e => { const b = e.target.closest('[data-rmm]'); if (b) { mails.splice(+b.dataset.rmm, 1); drawM(); } });
   sh.querySelector('#cAdd').onclick = () => {
     const v = sh.querySelector('#cNum').value.trim(), d = waDigits(v);
     if (d.length < 12) return msg('Número inválido. Use DDD + número, ex.: (27) 99999-9999.');
@@ -856,7 +900,9 @@ function cfgSheet(first) {
   sh.querySelector('#cSave').onclick = async () => {
     const pending = sh.querySelector('#cNum').value.trim();
     if (pending) { sh.querySelector('#cAdd').click(); if (sh.querySelector('#cNum').value.trim()) return; }
-    if (!nums.length) return msg('Inclua pelo menos um número.');
+    const mEl = sh.querySelector('#cMail');
+    if (mEl && mEl.value.trim()) { sh.querySelector('#cMailAdd').click(); if (mEl.value.trim()) return; }
+    if (!nums.length && !mails.length) return msg('Inclua pelo menos um número ou um e-mail.');
     if (first) {
       const a = sh.querySelector('#cPw').value, b = sh.querySelector('#cPw2').value;
       if (a.length < 4) return msg('A senha precisa ter pelo menos 4 caracteres.');
@@ -864,7 +910,7 @@ function cfgSheet(first) {
       if (!s.since) s.since = today();
       try { s.pw = await hashPw(a); } catch (e) { return msg('Este aparelho não conseguiu guardar a senha.'); }
     }
-    s.numbers = nums; s.hora = sh.querySelector('#cHora').value || '18:30'; qKv('settings', settingsVal());
+    s.numbers = nums; if (mode !== 'db') s.emails = mails; s.hora = sh.querySelector('#cHora').value || '18:30'; qKv('settings', settingsVal());
     saveLocal(); renderSent(); syncSoon(); closeSheet(); toast(first ? 'App configurado' : 'Ajustes salvos'); if (first) setTimeout(() => checkAuto(true), 400);
   };
 }
@@ -983,7 +1029,8 @@ function sendSheet(auto) {
   host.innerHTML = `<div class="sheet-bg"><div class="sheet" role="dialog" aria-modal="true">
     <div class="card-h" style="margin:0"><h2>${auto ? 'Hora de enviar o relatório do dia' : 'Enviar relatório'}</h2></div>
     <div class="small muted">${open.length} chave${open.length === 1 ? '' : 's'} faltando agora (${nF} F, ${nM} M).${canFiles ? ' Toque em "Enviar PDF" e escolha o WhatsApp.' : ''}</div>
-    ${canFiles ? '<button type="button" class="btn pri" id="sPdf">Enviar PDF</button>' : '<button type="button" class="btn pri" id="sPdfDl">Baixar PDF</button>'}
+    ${emailOn() ? `<button type="button" class="btn pri" id="sMail">Enviar PDF por e-mail agora (${s.emails.length})</button><div class="small muted" id="sMailMsg">${auto ? 'O envio automático de hoje ainda não foi confirmado. ' : ''}O servidor manda o PDF para os e-mails cadastrados.</div><div class="small muted" style="margin-top:6px">Ou pelo WhatsApp:</div>` : ''}
+    ${canFiles ? `<button type="button" class="btn ${emailOn() ? '' : 'pri'}" id="sPdf">Enviar PDF</button>` : `<button type="button" class="btn ${emailOn() ? '' : 'pri'}" id="sPdfDl">Baixar PDF</button>`}
     <div><label for="sTxt">Texto (pode editar antes de enviar)</label><textarea id="sTxt" rows="8"></textarea></div>
     <div class="small muted">Enviar o texto direto para:</div>
     <div class="acts2">${s.numbers.map((x, i) => `<a class="btn okb" data-wa="${i}" target="_blank" rel="noopener">${esc(fmtTel(x))}</a>`).join('') || '<a class="btn okb" data-wa="-1" target="_blank" rel="noopener">Escolher contato no WhatsApp</a>'}<button type="button" class="btn" id="sCopy">Copiar texto</button></div>
@@ -994,6 +1041,17 @@ function sendSheet(auto) {
   const sync = () => sh.querySelectorAll('[data-wa]').forEach(a => { const d = a.dataset.wa === '-1' ? '' : waDigits(s.numbers[+a.dataset.wa]); a.href = 'https://wa.me/' + d + '?text=' + encodeURIComponent(ta.value); });
   sync(); ta.addEventListener('input', sync);
   sh.addEventListener('click', e => { if (e.target === sh || e.target.matches('[data-x]')) closeSheet(); if (e.target.closest('[data-wa]')) markSent(); });
+  const bm = sh.querySelector('#sMail');
+  if (bm) bm.onclick = async () => {
+    const m = sh.querySelector('#sMailMsg'); bm.disabled = true; bm.textContent = 'Enviando…';
+    try {
+      await syncNow(); if (pending()) throw new Error('há registros que ainda não chegaram ao servidor. Confira a internet.');
+      const r = await api({action: 'email_now'});
+      m.textContent = r.ok ? 'E-mail enviado para ' + (r.to || []).join(', ') + '.' : 'Não foi possível enviar: ' + (r.error || 'erro');
+      if (r.ok) { markSent(); toast('Relatório enviado por e-mail'); }
+    } catch (e) { m.textContent = 'Não foi possível enviar: ' + e.message; }
+    bm.disabled = false; bm.textContent = 'Enviar por e-mail de novo';
+  };
   const bp = sh.querySelector('#sPdf');
   if (bp) bp.onclick = async () => {
     bp.disabled = true; bp.textContent = 'Gerando PDF…';
@@ -1189,6 +1247,7 @@ function checkAuto(opened) {
   if (s.pw && !s.since) { s.since = today(); saveLocal(); }
   renderSent();
   if (!s.pw || sentToday() || $('#sheetHost').firstElementChild || Date.now() < snoozeUntil) return;
+  if (emailOn()) { const md = missedDays(), [h, m] = (s.hora || '18:30').split(':').map(Number); if (md.length === 1 && md[0] === today() && minsNow() < h * 60 + m + 20) return; }
   snoozeUntil = Date.now() + 30 * 60e3; sendSheet(true);
 }
 setInterval(checkAuto, 30e3);
